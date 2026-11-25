@@ -59,15 +59,21 @@ to fix before I print.
 **User story:** As a user, I want to see which surfaces hang out too far without support.
 
 1. A face is overhanging WHEN its normal points down at more than the material's overhang limit from vertical
-   (default 45°), and it is more than one layer above the bed.
+   (default 45°), and its centre is more than one layer above the bed. (Using the centre, not the lowest
+   corner, so a large sloped face that starts at the bed is still checked.)
 2. Faces within 10° of facing straight down are bridges or flat ceilings (Requirement 8), not overhangs.
 3. Overhanging faces SHALL be grouped into connected regions. Regions smaller than 4 mm² SHALL be ignored.
 4. Each region SHALL be one risk: warning, or critical WHEN its area is over 400 mm².
 5. The suggestion SHALL name supports and, where it helps, a different orientation.
 
 ### Requirement 8: Bridges and flat ceilings
-1. Faces within 10° of facing down and more than one layer above the bed SHALL be grouped into connected regions.
-2. A region's span is the shorter side of the smallest rectangle around its outline seen from above.
+1. Faces within 10° of facing down, with their centre more than one layer above the bed, SHALL be grouped into
+   connected regions.
+2. A region is held up along the edges where it meets a face lying below it (a wall going down towards the bed).
+   Its span is twice the largest distance, seen from above, from any point of the region to such an edge.
+   (Changed during implementation: the first draft used the shorter side of the region's bounding rectangle,
+   which called a 10 mm wide cantilever arm of any length a short bridge.)
+5. WHEN a region is not held up along any edge THEN it SHALL be a warning `bridge` risk: it would be printed in mid-air.
 3. WHEN the span is at most the material's bridge limit (default 10 mm) THEN the region SHALL be an info
    `bridge` risk: it should print with good cooling.
 4. WHEN the span is greater THEN it SHALL be a warning `bridge` risk: the middle will sag without support.
@@ -98,4 +104,4 @@ to fix before I print.
 
 ### Requirement 13: Placement does not change the verdict on symmetric parts
 1. Turning a part about the vertical axis SHALL NOT change which risk types are reported, apart from
-   `build_volume` on a non-square bed.
+   `build_volume` (a long part can fit straight but not at an angle, even on a square bed).

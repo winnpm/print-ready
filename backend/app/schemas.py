@@ -35,6 +35,48 @@ class MeshStats(BaseModel):
     bodies: int
 
 
+class Severity(str, Enum):
+    critical = "critical"   # the print will fail or cannot start
+    warning = "warning"     # likely to fail or look bad
+    info = "info"           # worth knowing, no action needed
+
+
+class RiskType(str, Enum):
+    build_volume = "build_volume"
+    units = "units"
+    mesh_errors = "mesh_errors"
+    separate_pieces = "separate_pieces"
+    sealed_cavity = "sealed_cavity"
+    overhang = "overhang"
+    bridge = "bridge"
+    thin_wall = "thin_wall"
+    bed_adhesion = "bed_adhesion"
+    tipping = "tipping"
+    warping = "warping"
+
+
+MetricValue = float | int | str | bool | None
+
+
+class Risk(BaseModel):
+    id: str = Field("", description="Stable for the same mesh and setup, e.g. 'overhang-2'")
+    type: RiskType
+    severity: Severity
+    title: str
+    explanation: str = Field(description="Why it fails, in plain language")
+    suggestion: str = Field(description="What to do about it")
+    face_indices: list[int] = Field(default_factory=list, description="Faces of the stored mesh to highlight")
+    location: tuple[float, float, float] | None = Field(None, description="Where it is, mm, in print position")
+    metrics: dict[str, MetricValue] = Field(default_factory=dict, description="The measured numbers behind it")
+
+
+class RiskReport(BaseModel):
+    risks: list[Risk]
+    summary: str
+    settings_hash: str = ""
+    not_checked: list[str] = Field(default_factory=list, description="Checks that crashed or ran out of time")
+
+
 class RepairReport(BaseModel):
     merged_vertices: int = 0
     removed_degenerate_faces: int = 0
