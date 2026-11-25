@@ -1,0 +1,25 @@
+"""Settings read once from environment variables."""
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+
+@dataclass(frozen=True)
+class Settings:
+    data_dir: Path
+    max_upload_bytes: int
+    cors_origins: list[str]
+    anthropic_api_key: str
+    claude_model: str
+
+
+def load_settings() -> Settings:
+    return Settings(
+        data_dir=Path(os.environ.get("DATA_DIR", "/data")),
+        max_upload_bytes=int(float(os.environ.get("MAX_UPLOAD_MB", "100")) * 1024 * 1024),
+        cors_origins=[o.strip() for o in os.environ.get("CORS_ORIGINS", "http://localhost:3000").split(",") if o.strip()],
+        anthropic_api_key=os.environ.get("ANTHROPIC_API_KEY", "").strip(),
+        claude_model=os.environ.get("CLAUDE_MODEL", "claude-sonnet-4-5"),
+    )

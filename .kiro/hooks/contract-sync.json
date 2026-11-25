@@ -1,0 +1,15 @@
+{
+  "version": "v1",
+  "hooks": [
+    {
+      "name": "Keep API contract in sync",
+      "trigger": "PostFileSave",
+      "description": "After either side of the API contract changes, the agent checks the other side.",
+      "matcher": "(backend/app/schemas\\.py|frontend/lib/types\\.ts)$",
+      "action": {
+        "type": "agent",
+        "prompt": "The API contract file backend/app/schemas.py or frontend/lib/types.ts was just saved. Compare the two files. If a field, enum value or default differs between them in a way the last edit caused, make the matching change in the other file. If they already agree, say nothing."
+      }
+    }
+  ]
+}

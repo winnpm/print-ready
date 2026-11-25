@@ -1,0 +1,15 @@
+{
+  "version": "v1",
+  "hooks": [
+    {
+      "name": "Backend tests after each task",
+      "trigger": "PostTaskExec",
+      "description": "Runs the backend test suite in Docker after a spec task completes.",
+      "action": {
+        "type": "command",
+        "command": "docker compose run --rm -T backend pytest -q",
+        "timeout": 600
+      }
+    }
+  ]
+}
