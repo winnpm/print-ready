@@ -15,5 +15,18 @@ services:
       - ./backend/tests:/srv/tests
       - ./samples:/srv/samples:ro
       - jobdata:/data
+  frontend:
+    build: ./frontend
+    ports:
+      - "${FRONTEND_PORT:-3000}:3000"
+    environment:
+      NEXT_PUBLIC_API_URL: http://localhost:${BACKEND_PORT:-8000}
+      WATCHPACK_POLLING: "true"
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+      - /app/.next
+    depends_on:
+      - backend
 volumes:
   jobdata:
