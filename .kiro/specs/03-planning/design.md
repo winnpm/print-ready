@@ -38,8 +38,12 @@ SHA-256 of canonical JSON (`sort_keys`, fixed float rounding to 6 places) of the
 4. The top 5 are re-checked with the risk checks that depend on orientation (build volume, bed contact, tipping,
    overhangs, bridges, warping), and the counts of critical and warning risks are attached. Thin walls, pieces and
    cavities do not change with orientation, so they are not re-run.
-5. For speed on big meshes, the search works on a simplified copy (300,000 triangles, `geometry/simplify.py`). Each
-   candidate only rotates normals, centroids and vertex z values (N×3 matrix products).
+5. For speed on big meshes, the search works on a simplified copy (100,000 triangles, `geometry/simplify.py`), and
+   the hull is built from a sample of 20,000 vertices (it only proposes directions; each is scored on the copy).
+   Each candidate only rotates normals, centroids and vertex z values (N×3 matrix products). The first version used
+   300,000 triangles and the full hull and took 5.5 s on 1.3M triangles; this one takes 2.5 s.
+6. `rotation_to_down` uses the axis-angle form with `atan2`. The first version used `(1 - c) / s²`, and a property
+   test found it lost accuracy for directions within 1e-6 of straight up.
 
 ## Recommendation rules
 `rules.py` holds a list of `Rule(setting, when, value, reason)` entries checked in order; the first match wins for
@@ -103,10 +107,29 @@ enclosure. Verdict: `good` ≥ 70, `ok` ≥ 40, else `poor`; the lowest-scoring 
   triangles under 5 s.
 - Recommender: each rule fires in a test case; every recommended setting has a reason; a chosen material is kept;
   a hot-place load-bearing part never ranks PLA `good`.
-- Slicer: the calibration cube slices; time and weight are in a plausible range (20 mm cube at 15% infill: 5 to
-  15 g, 10 to 60 min); supports add support weight on the wedge with supports on and none with them off; a brim
+- Slicer: the calibration cube slices; time and weight are in a plausible range (20 mm cube at 15% infill: 2.5 to
+  6 g, 10 to 60 min; worked out by hand as about 2,900 mm³ of plastic, 3.6 g. The first draft's 5 to 15 g was
+  wrong, and PrusaSlicer's 3.51 g agrees with the hand figure); supports add support weight on the wedge with supports on and none with them off; a brim
   adds skirt/brim weight; a forced failure (bad binary path) gives a `rough` estimate with a reason; a timeout
   gives `rough` too; every slicer estimate carries the note from Requirement 6.7.
 - Toolpath: the cube's toolpath has one layer per layer height (first layer aside), its top z equals the cube's
   height, its per-kind grams add up to the slicer's total within 2%; the binary form round-trips; thinning keeps
   every non-infill move; timing targets from Requirement 7.6.
+
+## Implementation notes
+- PrusaSlicer 2.9.2 refuses relative extrusion without `layer_gcode = G92 E0`; the config sets it.
+- Filament moves with no travel (retract, then the push back) cancel out and are not counted. Counting the push
+  back alone made the per-kind total 30% higher than PrusaSlicer's own.
+- Raft layers are tagged `Support material` and `Support material interface` by PrusaSlicer; both count as adhesion
+  in the first `raft_layers` layers.
+- A material that is a little fussier than PLA (ease 4) now loses 6 points, so with no other context PLA ranks above
+  PETG instead of tying and winning on the alphabet.
+
+## Measured performance (Docker, 4 GB)
+| Task | Size | Time | Peak memory |
+|---|---|---|---|
+| Orientation search | 1,310,720 triangles | 2.5 s | 773 MB |
+| Orientation search | 196,608 triangles | 0.9 s | |
+| Slice + read toolpath | 60 mm cylinder, 1.9 h print, 17 MB G-code, 586,577 moves | 2.0 s + 0.7 s | |
+| Slice + read toolpath | 80 mm cylinder, 4.2 h print, 38 MB G-code, 1,324,233 moves | 3.5 s + 1.5 s | 1.5 GB |
+| Binary toolpath | 1,324,233 moves | 22.5 MB | |
