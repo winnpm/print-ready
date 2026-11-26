@@ -168,12 +168,17 @@ export default function Workspace() {
     setIntake(false);
   });
 
-  const findOrientations = () => job && run("Trying orientations…", async () => setOrient(await api.orientations(job.job_id)));
+  // Finding orientations saves them with the part (a new version), so reload the part afterwards.
+  const loadOrientations = async (id: string) => {
+    setOrient(await api.orientations(id));
+    setJob(await api.getJob(id));
+  };
+  const findOrientations = () => job && run("Trying orientations…", () => loadOrientations(job.job_id));
   const useOrientation = (c: OrientationCandidate) => job && run("Turning the part and checking again…", async () => {
     let j = await api.updateSettings(job, { rotation: c.rotation });
     j = await api.analyze(j.job_id);
     applyJob(j);
-    setOrient(await api.orientations(j.job_id));
+    await loadOrientations(j.job_id);
     setSelected(null);
     setFit((n) => n + 1);
   });
@@ -259,6 +264,10 @@ export default function Workspace() {
                     setHidden(next);
                   }} />
                 </div>
+              )}
+              {mode !== "preview" && risks.length > 0 && !selectedRisk && (
+                <p className="muted small">Coloured faces have a problem. Select a problem in the list to turn the
+                  view to it (overhangs are underneath, so the view turns to look up at them).</p>
               )}
               {!job.repair.watertight && (
                 <p className="warn-note">The model has holes that repair could not close. Results may be incomplete.</p>

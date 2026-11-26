@@ -5,7 +5,8 @@ import type {
   Sample, WorkspaceInfo,
 } from "./types";
 
-export const API_URL = (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000").replace(/\/$/, "");
+/** Empty: the API is on the same address as the page (Next forwards /api to the backend). */
+export const API_URL = (process.env.NEXT_PUBLIC_API_URL ?? "").replace(/\/$/, "");
 const TOKEN_KEY = "printready.token";
 
 export class ApiError extends Error {

@@ -27,15 +27,16 @@ export function Card({ title, status, children, defaultOpen = true }: {
 }
 
 /** A note that a result was computed for older settings, with the action that brings it up to date. */
-export function StaleNote({ what, action, onAction, busy }: {
+export function StaleNote({ what, action, onAction, busy, why = "the settings changed since." }: {
   what: string;
   action: string;
   onAction: () => void;
   busy?: boolean;
+  why?: string;
 }) {
   return (
     <div className="stale" role="status">
-      <span>{what} out of date: the settings changed since.</span>
+      <span>{what} out of date{why ? `: ${why}` : "."}</span>
       <button type="button" className="link" onClick={onAction} disabled={busy}>{action}</button>
     </div>
   );

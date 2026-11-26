@@ -45,9 +45,11 @@ export default function Viewer(props: ViewerProps) {
       <Canvas frameloop="demand" dpr={[1, 2]} camera={{ fov: 40, near: 1, far: 5000, position: [250, -350, 250] }}
               gl={{ antialias: true, preserveDrawingBuffer: false }}>
         <color attach="background" args={["#f4f6f8"]} />
-        <hemisphereLight args={["#ffffff", "#9aa5b1", 1.1]} />
-        <directionalLight position={[150, -200, 300]} intensity={1.6} />
-        <directionalLight position={[-200, 150, 120]} intensity={0.5} />
+        <hemisphereLight args={["#ffffff", "#c9d0d8", 1.2]} />
+        <directionalLight position={[150, -200, 300]} intensity={1.5} />
+        <directionalLight position={[-200, 150, 120]} intensity={0.45} />
+        {/* Overhangs face down, so light the undersides too, or their colour reads as mud. */}
+        <directionalLight position={[60, -80, -300]} intensity={0.9} />
         <Scene {...props} />
         <OrbitControls makeDefault enableDamping={false} />
       </Canvas>
@@ -86,7 +88,7 @@ function Scene({ mesh, rotation, bed, risks, selectedRisk, mode, toolpath, layer
         <ToolpathView toolpath={toolpath} bed={bed} layer={layer} hidden={hiddenKinds} />
       )}
       <Fit sphere={sphere} signal={`${fitSignal}:${mesh?.faces ?? 0}:${rotKey}`} />
-      <Focus risk={selectedRisk} />
+      <Focus risk={selectedRisk} geometry={geometry} faces={mesh?.faces ?? 0} />
     </>
   );
 }
@@ -263,7 +265,23 @@ function Fit({ sphere, signal }: { sphere: THREE.Sphere; signal: string }) {
   return null;
 }
 
-function Focus({ risk }: { risk: Risk | null }) {
+/** The area-weighted direction the given faces point in (zero when they have no area). */
+export function facesNormal(positions: ArrayLike<number>, faceIds: number[], faces: number): THREE.Vector3 {
+  const sum = new THREE.Vector3();
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
+  for (const f of faceIds) {
+    if (f >= faces) continue;
+    const o = f * 9;
+    a.set(positions[o], positions[o + 1], positions[o + 2]);
+    b.set(positions[o + 3], positions[o + 4], positions[o + 5]);
+    c.set(positions[o + 6], positions[o + 7], positions[o + 8]);
+    sum.add(b.sub(a).cross(c.sub(a))); // length is twice the area, so bigger faces count more
+  }
+  return sum;
+}
+
+/** Turn the camera to look straight at the selected risk's faces (from below, for an overhang). */
+function Focus({ risk, geometry, faces }: { risk: Risk | null; geometry: THREE.BufferGeometry | null; faces: number }) {
   const camera = useThree((s) => s.camera);
   const controls = useThree((s) => s.controls) as unknown as OrbitControlsImpl | null;
   const invalidate = useThree((s) => s.invalidate);
@@ -274,11 +292,21 @@ function Focus({ risk }: { risk: Risk | null }) {
     last.current = key;
     if (!controls || !risk?.location) return;
     const target = new THREE.Vector3(...risk.location);
-    const offset = camera.position.clone().sub(controls.target);
+    const distance = camera.position.distanceTo(controls.target);
+    const normal = geometry
+      ? facesNormal((geometry.getAttribute("position") as THREE.BufferAttribute).array, viewFaces(risk), faces)
+      : new THREE.Vector3();
+    let dir: THREE.Vector3;
+    if (normal.lengthSq() > 1e-12) {
+      // Look along the faces' normal, tilted a little so the part's shape still reads.
+      dir = normal.normalize().add(new THREE.Vector3(0.25, -0.35, 0)).normalize();
+    } else {
+      dir = camera.position.clone().sub(controls.target).normalize();
+    }
     controls.target.copy(target);
-    camera.position.copy(target).add(offset);
+    camera.position.copy(target).addScaledVector(dir, distance);
     controls.update();
     invalidate();
-  }, [risk, camera, controls, invalidate]);
+  }, [risk, camera, controls, invalidate, geometry, faces]);
   return null;
 }

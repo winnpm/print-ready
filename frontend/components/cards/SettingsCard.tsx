@@ -1,7 +1,7 @@
 "use client";
 import { useId, useState, type FormEvent, type ReactNode } from "react";
 
-import { Card } from "@/components/Card";
+import { Card, StaleNote } from "@/components/Card";
 import { compatibilityWarnings } from "@/lib/compat";
 import { layerChoices } from "@/lib/format";
 import {
@@ -53,12 +53,13 @@ export function SettingsCard({ job, profiles, busy, onChange, onRecommend, onInt
   const status = !job.settings_reviewed ? "Not reviewed yet" : rec ? "Recommended, with reasons" : "Set by you";
   return (
     <Card title="How to print it" status={status}>
-      {rec && job.stale.includes("recommendation") && job.settings_reviewed && (
-        <p className="muted small">Some settings differ from the last recommendation.</p>
+      {rec && job.stale.includes("recommendation") && (
+        <StaleNote what="The reasons below are" why="they were worked out for earlier settings or another way up."
+                   action="Recommend again" onAction={onRecommend} busy={busy} />
       )}
       <div className="row-actions">
         <button type="button" className="primary" onClick={onRecommend} disabled={busy}>
-          {rec ? "Recommend again" : "Recommend settings"}
+          {rec ? "Recommend again" : "Suggest settings"}
         </button>
         <button type="button" onClick={onIntake} disabled={busy}>What is it for?</button>
       </div>
@@ -92,7 +93,9 @@ export function SettingsCard({ job, profiles, busy, onChange, onRecommend, onInt
           </select>
         )}
       </Field>
-      {fits.get(s.material_id) && <p className="muted small">{fits.get(s.material_id)!.reason}</p>}
+      {fits.get(s.material_id) && !why("material_id") && (
+        <p className="muted small">{fits.get(s.material_id)!.reason}</p>
+      )}
       {warnings.map((w) => <p key={w} className="warn-note">{w}</p>)}
       <button type="button" className="link" onClick={() => setAdding(adding === "material" ? null : "material")}>
         Add my own material
