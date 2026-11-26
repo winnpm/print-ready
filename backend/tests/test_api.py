@@ -388,6 +388,15 @@ def test_prices_and_currency(client):
     assert client.patch("/api/workspace", json={"prices": {"unobtainium": 5}}).status_code == 400
 
 
+def test_samples_list_and_upload(anon, client):
+    listed = anon.get("/api/samples").json()
+    assert {"file": "02_overhang_wedge.stl", "label": "Overhang wedge"} in listed
+    r = client.post("/api/jobs/sample", json={"file": "02_overhang_wedge.stl"})
+    assert r.status_code == 200 and r.json()["name"] == "02 overhang wedge"
+    for bad in ("../conftest.py", "make_samples.py", "99_missing.stl"):
+        assert client.post("/api/jobs/sample", json={"file": bad}).status_code == 404
+
+
 # ------------------------------------------------------- Requirement 8 ---
 
 def test_every_error_has_one_shape(client):

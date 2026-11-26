@@ -39,6 +39,10 @@ class RenameBody(Versioned):
     name: str = Field(min_length=1, max_length=200)
 
 
+class SampleBody(BaseModel):
+    file: str = Field(min_length=1, max_length=120)
+
+
 @router.get("")
 def list_jobs(ws: Workspace = Depends(workspace)) -> list[dict[str, Any]]:
     return services.list_jobs(ws)
@@ -51,6 +55,11 @@ async def upload(file: UploadFile = File(...), ws: Workspace = Depends(workspace
     if len(data) > limit:
         raise TooLarge(f"This file is over the {limit / 1_048_576:.0f} MB limit.")
     return await run_in_threadpool(services.upload, ws, file.filename or "part", data)
+
+
+@router.post("/sample")
+def upload_sample(body: SampleBody, ws: Workspace = Depends(workspace)) -> Job:
+    return services.upload_sample(ws, body.file)
 
 
 @router.get("/{job_id}")

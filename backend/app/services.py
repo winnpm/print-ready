@@ -178,6 +178,32 @@ def upload(ws: Workspace, filename: str, data: bytes) -> Job:
     return job
 
 
+SAMPLE_PATTERN = re.compile(r"^[0-9]{2}_[a-z0-9_]+\.(stl|3mf|obj|step|stp)$")
+
+
+def _samples_dir():
+    return SETTINGS.samples_dir
+
+
+def list_samples() -> list[dict[str, str]]:
+    """The bundled sample models, each with a readable name ("02_overhang_wedge.stl" -> "Overhang wedge")."""
+    folder = _samples_dir()
+    if not folder.is_dir():
+        return []
+    out = []
+    for path in sorted(folder.iterdir()):
+        if SAMPLE_PATTERN.match(path.name):
+            words = path.stem.split("_", 1)[1].replace("_", " ")
+            out.append({"file": path.name, "label": words[:1].upper() + words[1:]})
+    return out
+
+
+def upload_sample(ws: Workspace, name: str) -> Job:
+    if not SAMPLE_PATTERN.match(name) or name not in {s["file"] for s in list_samples()}:
+        raise NotFound("sample")
+    return upload(ws, name, (_samples_dir() / name).read_bytes())
+
+
 def _copy_into(target: Job, source: Job) -> None:
     for name in ("stats", "settings_hash", "orientation_key", "results", "model_key", "view_simplified"):
         setattr(target, name, getattr(source, name))

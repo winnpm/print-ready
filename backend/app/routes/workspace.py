@@ -38,6 +38,11 @@ def update_workspace(body: WorkspaceUpdate, ws: Workspace = Depends(workspace)) 
     return _ws_out(services.update_workspace(ws, body.currency, body.prices))
 
 
+@router.get("/samples")
+def samples() -> list[dict[str, str]]:
+    return services.list_samples()
+
+
 @router.get("/profiles")
 def profiles(ws: Workspace | None = Depends(optional_workspace)) -> dict[str, Any]:
     return services.list_profiles(ws)

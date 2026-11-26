@@ -52,6 +52,8 @@ export interface Risk {
   suggestion: string;
   /** Faces of the stored mesh to highlight. Default [] */
   face_indices?: number[];
+  /** The same faces on the viewer's simplified mesh; null when the viewer shows the full mesh. Default null */
+  display_face_indices?: number[] | null;
   /** Where it is, mm, in print position. Default null */
   location?: [number, number, number] | null;
   /** The measured numbers behind it. Default {} */
@@ -276,4 +278,86 @@ export interface Estimate {
   settings_hash?: string;
   /** Default false */
   gcode_available?: boolean;
+}
+
+// ------------------------------------------------- jobs (backend/app/jobs.py) ---
+// The API always sends every field, so these use the filled-in forms of the types above.
+
+export type Full<T> = { [K in keyof T]-?: Exclude<T[K], undefined> };
+
+export interface Results {
+  risks: (Omit<Full<RiskReport>, "risks"> & { risks: Full<Risk>[] }) | null;
+  orientations: OrientationCandidate[] | null;
+  orientations_key: string;
+  recommendation: Recommendation | null;
+  recommendation_hash: string;
+  estimate: Full<Estimate> | null;
+  toolpath_hash: string;
+}
+
+export interface Readiness {
+  model_ok: boolean;
+  risks_checked: boolean;
+  critical: number;
+  warnings: number;
+  settings_reviewed: boolean;
+  estimate_fresh: boolean;
+  ready: boolean;
+}
+
+export type ResultName = "risks" | "orientations" | "recommendation" | "estimate" | "toolpath";
+
+export interface Job {
+  job_id: string;
+  workspace_id: string;
+  name: string;
+  filename: string;
+  source_format: string;
+  created: number;
+  updated: number;
+  version: number;
+  stats: MeshStats;
+  units: UnitsGuess;
+  repair: RepairReport;
+  model_key: string;
+  view_simplified: boolean;
+  settings: Full<PrintSettings>;
+  settings_hash: string;
+  orientation_key: string;
+  context: Full<PartContext>;
+  settings_reviewed: boolean;
+  material_chosen: boolean;
+  results: Results;
+  /** Results computed for other settings: kept, but not current */
+  stale: ResultName[];
+  readiness: Readiness;
+}
+
+/** A row of GET /api/jobs */
+export interface JobSummary {
+  job_id: string;
+  name: string;
+  created: number;
+  updated: number;
+  filename: string;
+  size: [number, number, number];
+  worst: "critical" | "warning" | "ok" | "unchecked";
+  ready: boolean;
+}
+
+export interface WorkspaceInfo {
+  workspace_id: string;
+  currency: string;
+  prices: Record<string, number>;
+}
+
+export interface Profiles {
+  printers: Full<PrinterProfile>[];
+  materials: Full<MaterialProfile>[];
+  currency: string;
+}
+
+export interface Sample {
+  file: string;
+  label: string;
 }

@@ -1,0 +1,302 @@
+"use client";
+// Page state and data flow: the parts list, the current part, the viewer, and the cards.
+import dynamic from "next/dynamic";
+import { useCallback, useEffect, useMemo, useState } from "react";
+
+import { EstimateCard } from "@/components/cards/EstimateCard";
+import { OrientationCard } from "@/components/cards/OrientationCard";
+import { RisksCard } from "@/components/cards/RisksCard";
+import { SettingsCard } from "@/components/cards/SettingsCard";
+import { DropZone } from "@/components/DropZone";
+import { IntakePanel } from "@/components/IntakePanel";
+import { PartsList } from "@/components/PartsList";
+import { KindLegend, LayerSlider } from "@/components/viewer/PreviewControls";
+import type { ViewMode } from "@/components/viewer/Viewer";
+import * as api from "@/lib/api";
+import { size as fmtSize } from "@/lib/format";
+import { decodeMesh, type ViewMesh } from "@/lib/mesh";
+import { decodeToolpath, type DecodedToolpath } from "@/lib/toolpath";
+import type {
+  Job, JobSummary, MaterialProfile, OrientationCandidate, PartContext, PrinterProfile, PrintSettings, Profiles, Sample,
+  Vec3,
+} from "@/lib/types";
+
+const Viewer = dynamic(() => import("@/components/viewer/Viewer"), {
+  ssr: false,
+  loading: () => <div className="viewer-canvas loading">Loading the 3D view…</div>,
+});
+
+const MODES: [ViewMode, string][] = [["solid", "Solid"], ["see_through", "See-through"], ["preview", "Print preview"]];
+
+export default function Workspace() {
+  const [jobs, setJobs] = useState<JobSummary[]>([]);
+  const [job, setJob] = useState<Job | null>(null);
+  const [mesh, setMesh] = useState<{ key: string; data: ViewMesh } | null>(null);
+  const [profiles, setProfiles] = useState<Profiles | null>(null);
+  const [samples, setSamples] = useState<Sample[]>([]);
+  const [orient, setOrient] = useState<OrientationCandidate[] | null>(null);
+  const [toolpath, setToolpath] = useState<{ hash: string; data: DecodedToolpath } | null>(null);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [mode, setMode] = useState<ViewMode>("solid");
+  const [layer, setLayer] = useState(0);
+  const [hidden, setHidden] = useState<Set<number>>(new Set());
+  const [busy, setBusy] = useState<string | null>(null);
+  const [progress, setProgress] = useState<number | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [intake, setIntake] = useState(false);
+  const [fit, setFit] = useState(0);
+  const [gcodeHref, setGcodeHref] = useState<string | null>(null);
+
+  /** Run a step that talks to the server, showing what it is doing and any error in plain words. */
+  const run = useCallback(async (label: string, step: () => Promise<void>) => {
+    setBusy(label);
+    setError(null);
+    try {
+      await step();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+      if (e instanceof api.ApiError && e.status === 404) api.listJobs().then(setJobs).catch(() => undefined);
+    } finally {
+      setBusy(null);
+      setProgress(null);
+    }
+  }, []);
+
+  const refreshList = useCallback(() => api.listJobs().then(setJobs).catch(() => undefined), []);
+  const applyJob = useCallback((j: Job) => {
+    setJob(j);
+    void refreshList();
+  }, [refreshList]);
+
+  // ---------------------------------------------------------- first load ---
+  useEffect(() => {
+    void run("Opening your workspace…", async () => {
+      const [list, prof, smp] = await Promise.all([api.listJobs(), api.getProfiles(), api.listSamples()]);
+      setJobs(list);
+      setProfiles(prof);
+      setSamples(smp);
+    });
+  }, [run]);
+
+  // Escape clears the selected risk.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setSelected(null);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  // The viewer mesh: load again only when the part or its geometry changes (for example after scaling).
+  const meshKey = job ? `${job.job_id}:${job.model_key}` : null;
+  useEffect(() => {
+    if (!job || !meshKey || mesh?.key === meshKey) return;
+    let gone = false;
+    api.meshData(job.job_id).then((buf) => { if (!gone) setMesh({ key: meshKey, data: decodeMesh(buf) }); })
+      .catch((e) => !gone && setError(e instanceof Error ? e.message : String(e)));
+    return () => { gone = true; };
+  }, [job, meshKey, mesh?.key]);
+
+  // The print preview: load when a fresh slice exists.
+  const tpHash = job && !job.stale.includes("toolpath") ? job.results.toolpath_hash : "";
+  useEffect(() => {
+    if (!job || !tpHash) { setToolpath(null); return; }
+    if (toolpath?.hash === `${job.job_id}:${tpHash}`) return;
+    let gone = false;
+    api.toolpathData(job.job_id).then((buf) => {
+      if (gone) return;
+      const data = decodeToolpath(buf);
+      setToolpath({ hash: `${job.job_id}:${tpHash}`, data });
+      setLayer(Math.max(0, data.header.layers.z.length - 1));
+    }).catch(() => !gone && setToolpath(null));
+    return () => { gone = true; };
+  }, [job, tpHash, toolpath?.hash]);
+  useEffect(() => { if (mode === "preview" && !toolpath) setMode("solid"); }, [mode, toolpath]);
+
+  useEffect(() => {
+    if (!job?.results.estimate?.gcode_available) { setGcodeHref(null); return; }
+    api.gcodeUrl(job.job_id).then(setGcodeHref).catch(() => setGcodeHref(null));
+  }, [job?.job_id, job?.results.estimate?.gcode_available, job?.results.estimate?.settings_hash]);
+
+  // ------------------------------------------------------------- actions ---
+  const show = (j: Job) => {
+    setJob(j);
+    setSelected(null);
+    setMode("solid");
+    setOrient(null);
+    setHidden(new Set());
+    setFit((n) => n + 1);
+  };
+
+  const open = (id: string) => run("Opening the part…", async () => {
+    show(await api.getJob(id));
+    setIntake(false);
+  });
+
+  const uploaded = (j: Job) => {
+    show(j);
+    setIntake(true);
+    void refreshList();
+  };
+
+  const onFile = (file: File) => run("Uploading…", async () => {
+    const j = await api.uploadFile(file, (share) => {
+      setProgress(share);
+      if (share >= 1) { setProgress(null); setBusy("Reading and repairing the mesh, then checking it for problems…"); }
+    });
+    uploaded(j);
+  });
+
+  const onSample = (file: string) => run("Loading the sample and checking it…", async () => uploaded(await api.uploadSample(file)));
+
+  /** Change settings, then check the risks again for the new settings (slicing waits until asked). */
+  const changeSettings = (changes: Partial<PrintSettings>) => job && run("Saving and checking again…", async () => {
+    let j = await api.updateSettings(job, changes);
+    setJob(j);
+    if (j.stale.includes("risks")) j = await api.analyze(j.job_id);
+    applyJob(j);
+  });
+
+  const recheck = () => job && run("Checking for problems…", async () => applyJob(await api.analyze(job.job_id)));
+  const scale = (factor: number) => job && run("Scaling and checking again…", async () => {
+    applyJob(await api.scaleJob(job, factor));
+    setFit((n) => n + 1);
+  });
+
+  const recommend = (context?: PartContext) => job && run("Working out the settings…", async () => {
+    let j = job;
+    if (context) j = await api.updateContext(j, context);
+    applyJob(await api.recommend(j.job_id));
+    setIntake(false);
+  });
+
+  const findOrientations = () => job && run("Trying orientations…", async () => setOrient(await api.orientations(job.job_id)));
+  const useOrientation = (c: OrientationCandidate) => job && run("Turning the part and checking again…", async () => {
+    let j = await api.updateSettings(job, { rotation: c.rotation });
+    j = await api.analyze(j.job_id);
+    applyJob(j);
+    setOrient(await api.orientations(j.job_id));
+    setSelected(null);
+    setFit((n) => n + 1);
+  });
+
+  const slice = () => job && run("Slicing with PrusaSlicer…", async () => applyJob(await api.sliceJob(job.job_id)));
+
+  const addPrinter = async (data: Partial<PrinterProfile>) => {
+    const p = await api.addPrinter(data);
+    setProfiles(await api.getProfiles());
+    changeSettings({ printer_id: p.id });
+  };
+  const addMaterial = async (data: Partial<MaterialProfile>) => {
+    const m = await api.addMaterial(data);
+    setProfiles(await api.getProfiles());
+    changeSettings({ material_id: m.id });
+  };
+
+  const rename = (id: string, name: string) => run("Renaming…", async () => {
+    const j = id === job?.job_id ? job : await api.getJob(id);
+    const renamed = await api.renameJob(j, name);
+    if (id === job?.job_id) setJob(renamed);
+    await refreshList();
+  });
+  const remove = (id: string) => run("Deleting…", async () => {
+    await api.deleteJob(id);
+    if (id === job?.job_id) { setJob(null); setMesh(null); setToolpath(null); }
+    await refreshList();
+  });
+  const newPart = () => { setJob(null); setMesh(null); setToolpath(null); setIntake(false); setError(null); };
+
+  // ------------------------------------------------------------- derived ---
+  const risks = useMemo(() => job?.results.risks?.risks ?? [], [job]);
+  const selectedRisk = risks.find((r) => r.id === selected) ?? null;
+  const printer = profiles?.printers.find((p) => p.id === job?.settings.printer_id);
+  const bed: Vec3 = printer?.build_mm ?? [220, 220, 250];
+  const label = job
+    ? `3D view of ${job.name}, ${fmtSize(job.stats.size)}, on the ${printer?.name ?? "printer"} bed. ` +
+      `${risks.length} problems coloured on the part.`
+    : "3D view";
+
+  return (
+    <div className="app">
+      <header className="topbar">
+        <span className="logo">PrintReady</span>
+        <span className="tagline">Will your 3D model print? Find out before you waste plastic.</span>
+        <span className="status-line" aria-live="polite">{busy && job ? busy : ""}</span>
+      </header>
+      {error && job && (
+        <div className="error-bar" role="alert">
+          <span>{error}</span>
+          <button type="button" className="link" onClick={() => setError(null)}>Dismiss</button>
+        </div>
+      )}
+      <div className="layout">
+        <PartsList jobs={jobs} currentId={job?.job_id ?? null} onOpen={open} onNew={newPart}
+                   onRename={rename} onDelete={remove} />
+        <main className="centre">
+          {!job ? (
+            <DropZone samples={samples} busy={busy} progress={progress} error={error} onFile={onFile} onSample={onSample} />
+          ) : (
+            <>
+              <div className="viewer-bar">
+                <h1 className="part-title">{job.name}</h1>
+                <span className="muted small">{fmtSize(job.stats.size)}</span>
+                <div className="modes" role="group" aria-label="View">
+                  {MODES.map(([m, l]) => (
+                    <button key={m} type="button" aria-pressed={mode === m} onClick={() => setMode(m)}
+                            disabled={m === "preview" && !toolpath}
+                            title={m === "preview" && !toolpath ? "Slice the part first" : undefined}>{l}</button>
+                  ))}
+                </div>
+                <button type="button" onClick={() => setFit((n) => n + 1)}>Fit to view</button>
+              </div>
+              <Viewer mesh={mesh?.key === meshKey ? mesh.data : null} rotation={job.settings.rotation} bed={bed}
+                      risks={risks} selectedRisk={selectedRisk} mode={mode} toolpath={toolpath?.data ?? null}
+                      layer={layer} hiddenKinds={hidden} fitSignal={fit} label={label} />
+              {mode === "preview" && toolpath && (
+                <div className="preview-controls">
+                  <LayerSlider toolpath={toolpath.data} layer={layer} onLayer={setLayer} />
+                  <KindLegend toolpath={toolpath.data} hidden={hidden} onToggle={(k) => {
+                    const next = new Set(hidden);
+                    if (next.has(k)) next.delete(k); else next.add(k);
+                    setHidden(next);
+                  }} />
+                </div>
+              )}
+              {!job.repair.watertight && (
+                <p className="warn-note">The model has holes that repair could not close. Results may be incomplete.</p>
+              )}
+              <div className="assistant-slot" />
+            </>
+          )}
+        </main>
+        <aside className="cards" aria-label="Checks and settings">
+          {job && intake && (
+            <IntakePanel initial={job.context} busy={!!busy} onSubmit={(c) => recommend(c)} onSkip={() => setIntake(false)} />
+          )}
+          {job && (
+            <>
+              <RisksCard job={job} selectedId={selected} onSelect={setSelected} onRecheck={recheck} onScale={scale}
+                         busy={!!busy} />
+              <OrientationCard candidates={orient} stale={job.stale.includes("orientations")} busy={!!busy}
+                               onFind={findOrientations} onUse={useOrientation} />
+              <SettingsCard job={job} profiles={profiles} busy={!!busy} onChange={changeSettings}
+                            onRecommend={() => recommend()} onIntake={() => setIntake(true)}
+                            onAddPrinter={addPrinter} onAddMaterial={addMaterial} />
+              <EstimateCard job={job} busy={busy === "Slicing with PrusaSlicer…"} gcodeHref={gcodeHref} onSlice={slice}
+                            onPreview={() => setMode("preview")} />
+            </>
+          )}
+          {!job && (
+            <div className="how">
+              <h2>How it works</h2>
+              <ol>
+                <li>Drop in your model.</li>
+                <li>See every likely problem, marked on the part, with what to do about it.</li>
+                <li>Get settings for your printer and material, each with the reason.</li>
+                <li>Slice it to get the real time and plastic, and preview it layer by layer.</li>
+              </ol>
+            </div>
+          )}
+        </aside>
+      </div>
+    </div>
+  );
+}
