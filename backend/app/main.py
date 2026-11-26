@@ -1,20 +1,84 @@
-"""FastAPI application."""
+"""FastAPI application: routers, CORS, and one error shape ({"detail": "..."}) for everything."""
 from __future__ import annotations
 
-from fastapi import FastAPI
+import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
-from .config import load_settings
+from . import services
+from .geometry import GeometryError, TooLarge
+from .limits import TooMany
+from .routes import jobs, workspace
+from .store import Conflict, NotFound
 
-settings = load_settings()
+log = logging.getLogger(__name__)
+settings = services.SETTINGS
 
-app = FastAPI(title="PrintReady", version="0.1.0")
+
+@asynccontextmanager
+async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    removed = services.remove_idle_workspaces()
+    if removed:
+        log.info("removed %d idle workspaces", removed)
+    yield
+
+
+app = FastAPI(title="PrintReady", version="0.1.0", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["Content-Disposition"],
 )
+app.include_router(workspace.router)
+app.include_router(jobs.router)
+
+
+def _error(status: int, detail: str) -> JSONResponse:
+    return JSONResponse({"detail": detail}, status_code=status)
+
+
+@app.exception_handler(TooLarge)
+def _too_large(_: Request, exc: TooLarge) -> JSONResponse:
+    return _error(413, str(exc))
+
+
+@app.exception_handler(GeometryError)
+def _geometry(_: Request, exc: GeometryError) -> JSONResponse:
+    return _error(400, str(exc))
+
+
+@app.exception_handler(services.BadRequest)
+def _bad(_: Request, exc: services.BadRequest) -> JSONResponse:
+    return _error(400, str(exc))
+
+
+@app.exception_handler(NotFound)
+def _missing(_: Request, exc: NotFound) -> JSONResponse:
+    return _error(404, str(exc))
+
+
+@app.exception_handler(Conflict)
+def _conflict(_: Request, exc: Conflict) -> JSONResponse:
+    return _error(409, str(exc))
+
+
+@app.exception_handler(TooMany)
+def _too_many(_: Request, exc: TooMany) -> JSONResponse:
+    return _error(429, str(exc))
+
+
+@app.exception_handler(RequestValidationError)
+def _invalid(_: Request, exc: RequestValidationError) -> JSONResponse:
+    err = exc.errors()[0] if exc.errors() else {"loc": (), "msg": "invalid request"}
+    where = ".".join(str(x) for x in err.get("loc", ()) if x not in ("body", "query", "path"))
+    return _error(422, f"{where + ': ' if where else ''}{err.get('msg', 'invalid request')}")
 
 
 @app.get("/api/health")

@@ -1,0 +1,49 @@
+"""Rate limits (sliding one-hour windows, in memory) and quotas, all configurable from the environment."""
+from __future__ import annotations
+
+import os
+import threading
+import time
+from collections import defaultdict, deque
+
+
+def _env(name: str, default: float) -> float:
+    return float(os.environ.get(name, default))
+
+
+WORKSPACES_PER_ADDRESS_HOUR = int(_env("LIMIT_WORKSPACES_PER_HOUR", 20))
+UPLOADS_PER_WORKSPACE_HOUR = int(_env("LIMIT_UPLOADS_PER_HOUR", 60))
+SLICES_PER_WORKSPACE_HOUR = int(_env("LIMIT_SLICES_PER_HOUR", 60))
+JOBS_PER_WORKSPACE = int(_env("LIMIT_JOBS_PER_WORKSPACE", 30))
+WORKSPACE_IDLE_DAYS = _env("WORKSPACE_IDLE_DAYS", 30)
+TRUST_PROXY = os.environ.get("TRUST_PROXY", "0") == "1"
+
+
+class TooMany(Exception):
+    """Over a rate limit. The message says what and when to try again."""
+
+
+class RateLimiter:
+    def __init__(self, window_s: float = 3600.0):
+        self.window = window_s
+        self._hits: dict[str, deque[float]] = defaultdict(deque)
+        self._lock = threading.Lock()
+
+    def hit(self, key: str, limit: int, what: str) -> None:
+        """Record one use of `key`, or raise TooMany when `limit` uses already fall in the window."""
+        now = time.monotonic()
+        with self._lock:
+            q = self._hits[key]
+            while q and q[0] <= now - self.window:
+                q.popleft()
+            if len(q) >= limit:
+                wait = int(q[0] + self.window - now) // 60 + 1
+                raise TooMany(f"Too many {what} in the last hour. Try again in about {wait} minutes.")
+            q.append(now)
+
+    def reset(self) -> None:
+        with self._lock:
+            self._hits.clear()
+
+
+limiter = RateLimiter()

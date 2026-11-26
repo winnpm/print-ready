@@ -1,0 +1,392 @@
+"""Every operation on workspaces, profiles and jobs. Routes, the assistant and the MCP server all call these."""
+from __future__ import annotations
+
+import logging
+import re
+from pathlib import PurePath
+from typing import Any
+
+import numpy as np
+from pydantic import ValidationError
+
+from . import profiles as prof
+from .config import load_settings
+from .db import Database, Workspace
+from .geometry import GeometryError, guess_units, load_model, measure, repair, scaled
+from .jobs import Job
+from .limits import (JOBS_PER_WORKSPACE, SLICES_PER_WORKSPACE_HOUR, UPLOADS_PER_WORKSPACE_HOUR,
+                     WORKSPACE_IDLE_DAYS, WORKSPACES_PER_ADDRESS_HOUR, limiter)
+from .planning.orient import find_orientations
+from .planning.recommend import recommend as run_recommend
+from .planning.settings import print_setup, settings_hash
+from .planning.slicer import GCODE_NAME, slice_part
+from .profiles import BadProfile, UnknownProfile
+from .risks import analyze as run_analyze
+from .schemas import (MaterialProfile, OrientationCandidate, PartContext, PrinterProfile, PrintSettings,
+                      RiskReport)
+from .store import GCODE, TOOLPATH, VIEW, Conflict, NotFound, Store
+
+log = logging.getLogger(__name__)
+SETTINGS = load_settings()
+db = Database(SETTINGS.data_dir / "printready.db")
+store = Store(SETTINGS.data_dir)
+MAX_NAME = 80
+
+
+class BadRequest(ValueError):
+    """Input that cannot be used. The message says why, in plain language."""
+
+
+# ============================================================= workspaces ===
+
+def create_workspace(client: str) -> tuple[Workspace, str]:
+    limiter.hit(f"ws:{client}", WORKSPACES_PER_ADDRESS_HOUR, "new workspaces from this address")
+    return db.create_workspace()
+
+
+def workspace_for_token(token: str) -> Workspace | None:
+    return db.workspace_for_token(token) if token else None
+
+
+def update_workspace(ws: Workspace, currency: str | None, prices: dict[str, float] | None) -> Workspace:
+    if currency is not None:
+        currency = currency.strip()[:8]
+        if not currency:
+            raise BadRequest("The currency label cannot be empty.")
+    if prices is not None:
+        known = {m.id for m in _materials(ws)}
+        bad = [k for k, v in prices.items() if k not in known or not isinstance(v, (int, float)) or v < 0]
+        if bad:
+            raise BadRequest(f"Prices must be numbers of 0 or more for known materials: {', '.join(bad)}.")
+    db.update_workspace(ws.id, currency, prices)
+    return Workspace(id=ws.id, currency=currency or ws.currency, prices=prices if prices is not None else ws.prices)
+
+
+def remove_idle_workspaces() -> int:
+    """Delete workspaces nobody has used for WORKSPACE_IDLE_DAYS, with their jobs."""
+    gone = db.expired_workspaces(WORKSPACE_IDLE_DAYS * 86400)
+    for ws_id in gone:
+        for job_id in db.job_ids(ws_id):
+            store.delete(job_id)
+        db.delete_workspace(ws_id)
+    return len(gone)
+
+
+# =============================================================== profiles ===
+
+def _custom_printers(ws: Workspace | None) -> dict[str, PrinterProfile]:
+    if ws is None:
+        return {}
+    return {d["id"]: PrinterProfile(**d) for d in db.profiles(ws.id, "printer")}
+
+
+def _custom_materials(ws: Workspace | None) -> dict[str, MaterialProfile]:
+    if ws is None:
+        return {}
+    return {d["id"]: MaterialProfile(**d) for d in db.profiles(ws.id, "material")}
+
+
+def _priced(ws: Workspace | None, m: MaterialProfile) -> MaterialProfile:
+    if ws is not None and m.id in ws.prices:
+        return m.model_copy(update={"price_per_kg": float(ws.prices[m.id])})
+    return m
+
+
+def _materials(ws: Workspace | None) -> list[MaterialProfile]:
+    return [_priced(ws, m) for m in [*prof.materials(), *_custom_materials(ws).values()]]
+
+
+def list_profiles(ws: Workspace | None) -> dict[str, Any]:
+    return {"printers": [*prof.printers(), *_custom_printers(ws).values()], "materials": _materials(ws),
+            "currency": ws.currency if ws else "USD"}
+
+
+def add_printer(ws: Workspace, data: dict[str, Any]) -> PrinterProfile:
+    try:
+        p = prof.make_custom_printer(data)
+    except BadProfile as exc:
+        raise BadRequest(str(exc)) from exc
+    db.save_profile(ws.id, "printer", p.id, p.model_dump())
+    return p
+
+
+def add_material(ws: Workspace, data: dict[str, Any]) -> MaterialProfile:
+    try:
+        m = prof.make_custom_material(data)
+    except BadProfile as exc:
+        raise BadRequest(str(exc)) from exc
+    db.save_profile(ws.id, "material", m.id, m.model_dump())
+    return m
+
+
+def profiles_for(ws: Workspace, s: PrintSettings) -> tuple[PrinterProfile, MaterialProfile]:
+    try:
+        p = prof.printer(s.printer_id, _custom_printers(ws))
+        m = _priced(ws, prof.material(s.material_id, _custom_materials(ws)))
+    except UnknownProfile as exc:
+        raise BadRequest(str(exc)) from exc
+    return p, m
+
+
+def _rehash(ws: Workspace, job: Job) -> None:
+    """Recompute the hashes results are tied to. Profile contents count, so editing a custom profile or a price
+    makes old results stale."""
+    p, m = profiles_for(ws, job.settings)
+    job.settings_hash = settings_hash(job.settings, job.model_key, [p.model_dump(), m.model_dump(), ws.currency])
+    orient = job.settings.model_copy(update={"rotation": PrintSettings().rotation})
+    job.orientation_key = settings_hash(orient, job.model_key, [p.model_dump(), m.model_dump()])
+
+
+# =================================================================== jobs ===
+
+def _owned(ws: Workspace, job_id: str) -> Job:
+    if db.job_owner(job_id) != ws.id:
+        raise NotFound()
+    return store.load(job_id)
+
+
+def _index(job: Job) -> None:
+    db.index_job(job.job_id, job.workspace_id, job.name, job.created, job.updated, job.summary())
+
+
+def _clean_name(filename: str) -> str:
+    stem = PurePath(filename or "part").stem
+    return (re.sub(r"[_\s]+", " ", stem).strip() or "Part")[:MAX_NAME]
+
+
+def upload(ws: Workspace, filename: str, data: bytes) -> Job:
+    if len(db.job_ids(ws.id)) >= JOBS_PER_WORKSPACE:
+        raise Conflict(f"You have {JOBS_PER_WORKSPACE} parts, the most a workspace can hold. Delete one first.")
+    limiter.hit(f"upload:{ws.id}", UPLOADS_PER_WORKSPACE_HOUR, "uploads")
+    model = load_model(filename, data, SETTINGS.max_upload_bytes)  # GeometryError -> 400 / 413
+    fixed, report = repair(model.mesh)
+    job_id = store.new_id()
+    printer_id = prof.GENERIC_PRINTER
+    p = prof.printer(printer_id)
+    job = Job(job_id=job_id, workspace_id=ws.id, name=_clean_name(filename), filename=PurePath(filename).name[:120],
+              source_format=model.source_format, stats=measure(fixed),
+              units=guess_units(measure(fixed).size, model.units_known), repair=report, model_key="",
+              settings=PrintSettings(printer_id=printer_id, nozzle_mm=p.default_nozzle_mm))
+    ext = "stp" if model.source_format == "step" else model.source_format
+    store.create(job, f"original.{ext}", data, fixed)
+    job.stats = measure(store.mesh(job))
+    _rehash(ws, job)
+    job.results.risks = _scan(ws, job)
+    store.update(job.job_id, lambda j: _copy_into(j, job))
+    job = store.load(job.job_id)
+    _index(job)
+    return job
+
+
+def _copy_into(target: Job, source: Job) -> None:
+    for name in ("stats", "settings_hash", "orientation_key", "results", "model_key", "view_simplified"):
+        setattr(target, name, getattr(source, name))
+
+
+def list_jobs(ws: Workspace) -> list[dict[str, Any]]:
+    return db.jobs(ws.id)
+
+
+def get_job(ws: Workspace, job_id: str) -> Job:
+    """The job, with its hashes recomputed against the current profiles and prices (not saved), so results
+    computed before a price or custom-profile change show as stale."""
+    job = _owned(ws, job_id)
+    _rehash(ws, job)
+    return job
+
+
+def delete_job(ws: Workspace, job_id: str) -> None:
+    _owned(ws, job_id)
+    store.delete(job_id)
+    db.unindex_job(job_id)
+
+
+def _save(ws: Workspace, job: Job) -> Job:
+    _rehash(ws, job)
+    job = store.save(job)
+    _index(job)
+    return job
+
+
+def rename(ws: Workspace, job_id: str, name: str, version: int) -> Job:
+    job = _versioned(ws, job_id, version)
+    name = " ".join(name.split())[:MAX_NAME]
+    if not name:
+        raise BadRequest("The name cannot be empty.")
+    job.name = name
+    return _save(ws, job)
+
+
+def _versioned(ws: Workspace, job_id: str, version: int) -> Job:
+    job = _owned(ws, job_id)
+    if job.version != version:
+        raise Conflict("This part was changed somewhere else. Reload it and try again.")
+    return job
+
+
+def update_settings(ws: Workspace, job_id: str, changes: dict[str, Any], version: int) -> Job:
+    job = _versioned(ws, job_id, version)
+    unknown = sorted(set(changes) - set(PrintSettings.model_fields))
+    if unknown:
+        raise BadRequest(f"Unknown settings: {', '.join(unknown)}.")
+    try:
+        job.settings = PrintSettings.model_validate({**job.settings.model_dump(), **changes})
+    except ValidationError as exc:
+        raise BadRequest(_first_error(exc)) from exc
+    if "printer_id" in changes and "nozzle_mm" not in changes:
+        p, _ = profiles_for(ws, job.settings)
+        if job.settings.nozzle_mm not in p.nozzles_mm:
+            job.settings = job.settings.model_copy(update={"nozzle_mm": p.default_nozzle_mm})
+    profiles_for(ws, job.settings)  # unknown printer or material -> 400
+    if set(changes) - {"rotation"}:
+        job.settings_reviewed = True
+    if "material_id" in changes:
+        job.material_chosen = True
+    return _save(ws, job)
+
+
+def update_context(ws: Workspace, job_id: str, context: dict[str, Any], version: int) -> Job:
+    job = _versioned(ws, job_id, version)
+    try:
+        job.context = PartContext.model_validate(context)
+    except ValidationError as exc:
+        raise BadRequest(_first_error(exc)) from exc
+    return _save(ws, job)
+
+
+def scale(ws: Workspace, job_id: str, factor: float, version: int) -> Job:
+    job = _versioned(ws, job_id, version)
+    try:
+        mesh = scaled(store.mesh(job), factor)
+    except GeometryError as exc:
+        raise BadRequest(str(exc)) from exc
+    store.write_mesh(job, mesh)
+    stored = store.mesh(job)
+    job.stats = measure(stored)
+    job.units = guess_units(job.stats.size, job.source_format == "step")
+    job.results.orientations = None
+    _rehash(ws, job)
+    job.results.risks = _scan(ws, job)
+    return _save(ws, job)
+
+
+# ============================================================ slow steps ===
+
+def _scan(ws: Workspace, job: Job) -> RiskReport:
+    p, m = profiles_for(ws, job.settings)
+    report = run_analyze(store.mesh(job), job.settings.rotation, print_setup(p, m, job.settings), job.units,
+                         job.repair, job.settings_hash)
+    face_map = store.view_map(job.job_id) if job.view_simplified else None
+    if face_map is not None:
+        n_faces = len(store.mesh(job).faces)
+        for risk in report.risks:
+            wanted = np.zeros(n_faces, dtype=bool)
+            wanted[np.asarray(risk.face_indices, dtype=np.int64)] = True
+            risk.display_face_indices = np.flatnonzero(wanted[face_map]).tolist()  # view faces mapped into the risk
+    return report
+
+
+def analyze(ws: Workspace, job_id: str) -> Job:
+    job = _owned(ws, job_id)
+    _rehash(ws, job)
+    report = _scan(ws, job)
+    job = store.update(job_id, lambda j: setattr(j.results, "risks", report))
+    _index(job)
+    return job
+
+
+def orientations(ws: Workspace, job_id: str) -> list[OrientationCandidate]:
+    job = _owned(ws, job_id)
+    _rehash(ws, job)
+    if job.results.orientations is not None and job.results.orientations_key == job.orientation_key:
+        found = job.results.orientations
+    else:
+        p, m = profiles_for(ws, job.settings)
+        found = find_orientations(store.mesh(job), print_setup(p, m, job.settings), job.settings.rotation)
+        key = job.orientation_key
+
+        def keep(j: Job) -> None:
+            j.results.orientations, j.results.orientations_key = found, key
+        store.update(job_id, keep)
+    current = np.asarray(job.settings.rotation).T @ np.array([0.0, 0.0, -1.0])
+    return [c.model_copy(update={"current": bool(float(current @ np.asarray(c.down)) > 0.9986)}) for c in found]
+
+
+def recommend(ws: Workspace, job_id: str, material_chosen: bool | None = None) -> Job:
+    job = _owned(ws, job_id)
+    _rehash(ws, job)
+    risks = job.results.risks if job.results.risks and job.results.risks.settings_hash == job.settings_hash else None
+    if risks is None:
+        risks = _scan(ws, job)
+    p, _ = profiles_for(ws, job.settings)
+    chosen = job.material_chosen if material_chosen is None else material_chosen
+    rec = run_recommend(risks, job.stats, job.context, p, _materials(ws), job.settings, chosen)
+
+    def apply(j: Job) -> None:
+        j.settings = rec.settings.model_copy(update={"rotation": j.settings.rotation})
+        j.settings_reviewed = True
+        _rehash(ws, j)
+        j.results.recommendation, j.results.recommendation_hash = rec, j.settings_hash
+    job = store.update(job_id, apply)
+    # The settings changed, so check the risks again for the new layer height and material limits.
+    report = _scan(ws, job)
+    job = store.update(job_id, lambda j: setattr(j.results, "risks", report))
+    _index(job)
+    return job
+
+
+def slice_job(ws: Workspace, job_id: str) -> Job:
+    job = _owned(ws, job_id)
+    limiter.hit(f"slice:{ws.id}", SLICES_PER_WORKSPACE_HOUR, "slices")
+    store.start(job_id, "sliced")
+    try:
+        _rehash(ws, job)
+        p, m = profiles_for(ws, job.settings)
+        est, path = slice_part(store.mesh(job), p, m, job.settings, store.dir(job_id), job.settings_hash, ws.currency)
+        if path is not None:
+            store.path(job_id, TOOLPATH).write_bytes(path.to_bytes())
+        else:
+            store.path(job_id, TOOLPATH).unlink(missing_ok=True)
+
+        def keep(j: Job) -> None:
+            j.results.estimate = est
+            j.results.toolpath_hash = est.settings_hash if path is not None else ""
+        job = store.update(job_id, keep)
+    finally:
+        store.finish(job_id)
+    _index(job)
+    return job
+
+
+# ============================================================== downloads ===
+
+def view_mesh(ws: Workspace, job_id: str) -> bytes:
+    _owned(ws, job_id)
+    return store.path(job_id, VIEW).read_bytes()
+
+
+def toolpath(ws: Workspace, job_id: str) -> bytes:
+    job = _owned(ws, job_id)
+    path = store.path(job_id, TOOLPATH)
+    if not job.results.toolpath_hash or not path.exists():
+        raise NotFound("print preview (slice the part first)")
+    return path.read_bytes()
+
+
+def gcode(ws: Workspace, job_id: str) -> tuple[bytes, str]:
+    job = _owned(ws, job_id)
+    path = store.path(job_id, GCODE)
+    if job.results.estimate is None or not job.results.estimate.gcode_available or not path.exists():
+        raise NotFound("G-code (slice the part first)")
+    safe = re.sub(r"[^A-Za-z0-9._-]+", "_", job.name).strip("_") or "part"
+    return path.read_bytes(), f"{safe}.gcode"
+
+
+def _first_error(exc: ValidationError) -> str:
+    err = exc.errors()[0]
+    where = ".".join(str(x) for x in err["loc"]) or "value"
+    msg = str(err["msg"]).removeprefix("Value error, ")
+    return f"{where}: {msg}"
+
+
+assert GCODE == GCODE_NAME, "the store and the slicer must agree on the G-code file name"

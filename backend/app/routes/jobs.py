@@ -1,0 +1,121 @@
+"""Jobs: upload, read, change, plan, download. Each route only parses, calls a service and shapes the reply."""
+from __future__ import annotations
+
+from typing import Any
+
+from fastapi import APIRouter, Depends, File, UploadFile
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import Response
+from pydantic import BaseModel, Field
+
+from .. import services
+from ..auth import workspace
+from ..db import Workspace
+from ..geometry import TooLarge
+from ..jobs import Job
+from ..schemas import OrientationCandidate
+
+router = APIRouter(prefix="/api/jobs")
+NO_CACHE = {"Cache-Control": "no-store"}
+
+
+class Versioned(BaseModel):
+    version: int = Field(ge=1, description="The job version this change is based on")
+
+
+class SettingsPatch(Versioned):
+    changes: dict[str, Any]
+
+
+class ContextPatch(Versioned):
+    context: dict[str, Any]
+
+
+class ScaleBody(Versioned):
+    factor: float = Field(gt=0, le=10_000)
+
+
+class RenameBody(Versioned):
+    name: str = Field(min_length=1, max_length=200)
+
+
+@router.get("")
+def list_jobs(ws: Workspace = Depends(workspace)) -> list[dict[str, Any]]:
+    return services.list_jobs(ws)
+
+
+@router.post("")
+async def upload(file: UploadFile = File(...), ws: Workspace = Depends(workspace)) -> Job:
+    limit = services.SETTINGS.max_upload_bytes
+    data = await file.read(limit + 1)
+    if len(data) > limit:
+        raise TooLarge(f"This file is over the {limit / 1_048_576:.0f} MB limit.")
+    return await run_in_threadpool(services.upload, ws, file.filename or "part", data)
+
+
+@router.get("/{job_id}")
+def get_job(job_id: str, ws: Workspace = Depends(workspace)) -> Job:
+    return services.get_job(ws, job_id)
+
+
+@router.patch("/{job_id}")
+def rename(job_id: str, body: RenameBody, ws: Workspace = Depends(workspace)) -> Job:
+    return services.rename(ws, job_id, body.name, body.version)
+
+
+@router.delete("/{job_id}", status_code=204)
+def delete(job_id: str, ws: Workspace = Depends(workspace)) -> Response:
+    services.delete_job(ws, job_id)
+    return Response(status_code=204)
+
+
+@router.patch("/{job_id}/settings")
+def settings(job_id: str, body: SettingsPatch, ws: Workspace = Depends(workspace)) -> Job:
+    return services.update_settings(ws, job_id, body.changes, body.version)
+
+
+@router.patch("/{job_id}/context")
+def context(job_id: str, body: ContextPatch, ws: Workspace = Depends(workspace)) -> Job:
+    return services.update_context(ws, job_id, body.context, body.version)
+
+
+@router.post("/{job_id}/scale")
+def scale(job_id: str, body: ScaleBody, ws: Workspace = Depends(workspace)) -> Job:
+    return services.scale(ws, job_id, body.factor, body.version)
+
+
+@router.post("/{job_id}/analyze")
+def analyze(job_id: str, ws: Workspace = Depends(workspace)) -> Job:
+    return services.analyze(ws, job_id)
+
+
+@router.get("/{job_id}/orientations")
+def orientations(job_id: str, ws: Workspace = Depends(workspace)) -> list[OrientationCandidate]:
+    return services.orientations(ws, job_id)
+
+
+@router.post("/{job_id}/recommend")
+def recommend(job_id: str, ws: Workspace = Depends(workspace)) -> Job:
+    return services.recommend(ws, job_id)
+
+
+@router.post("/{job_id}/slice")
+def slice_job(job_id: str, ws: Workspace = Depends(workspace)) -> Job:
+    return services.slice_job(ws, job_id)
+
+
+@router.get("/{job_id}/mesh")
+def mesh(job_id: str, ws: Workspace = Depends(workspace)) -> Response:
+    return Response(services.view_mesh(ws, job_id), media_type="application/octet-stream", headers=NO_CACHE)
+
+
+@router.get("/{job_id}/toolpath")
+def toolpath(job_id: str, ws: Workspace = Depends(workspace)) -> Response:
+    return Response(services.toolpath(ws, job_id), media_type="application/octet-stream", headers=NO_CACHE)
+
+
+@router.get("/{job_id}/gcode")
+def gcode(job_id: str, ws: Workspace = Depends(workspace)) -> Response:
+    data, name = services.gcode(ws, job_id)
+    return Response(data, media_type="text/x-gcode",
+                    headers={**NO_CACHE, "Content-Disposition": f'attachment; filename="{name}"'})

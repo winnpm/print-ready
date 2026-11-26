@@ -67,6 +67,8 @@ class Risk(BaseModel):
     explanation: str = Field(description="Why it fails, in plain language")
     suggestion: str = Field(description="What to do about it")
     face_indices: list[int] = Field(default_factory=list, description="Faces of the stored mesh to highlight")
+    display_face_indices: list[int] | None = Field(
+        None, description="The same faces on the viewer's simplified mesh; None when the viewer shows the full mesh")
     location: tuple[float, float, float] | None = Field(None, description="Where it is, mm, in print position")
     metrics: dict[str, MetricValue] = Field(default_factory=dict, description="The measured numbers behind it")
 
