@@ -30,13 +30,16 @@ SHA-256 of canonical JSON (`sort_keys`, fixed float rounding to 6 places) of the
 1. Candidate "down" directions: the 6 axes, plus the normals of the convex hull's facets grouped by direction
    (within 3°), the 20 largest by area. Duplicates (within 3°) are merged.
 2. Each direction gives the rotation that turns it to -Z (Rodrigues; a 180° turn about x when it is already +Z).
+   When the part fits only after a quarter turn about z, the quarter turn is added.
 3. Scoring uses vectorised face maths only, not the full risk engine:
    `support_area` = area of faces leaning past the material's overhang limit and above the bed;
    `contact` = area of faces within half a layer of the bed facing down; `height` = z extent.
    Score = support_area × 1.0 + height × 2.0 − min(contact, 400) × 0.5, plus a large penalty if it does not fit.
-4. The top 5 are re-checked with the full risk engine, and the counts of critical and warning risks are attached.
-5. For speed on big meshes, face normals and areas are computed once; each candidate only rotates normals
-   (3×N matrix product) and vertex z values.
+4. The top 5 are re-checked with the risk checks that depend on orientation (build volume, bed contact, tipping,
+   overhangs, bridges, warping), and the counts of critical and warning risks are attached. Thin walls, pieces and
+   cavities do not change with orientation, so they are not re-run.
+5. For speed on big meshes, the search works on a simplified copy (300,000 triangles, `geometry/simplify.py`). Each
+   candidate only rotates normals, centroids and vertex z values (N×3 matrix products).
 
 ## Recommendation rules
 `rules.py` holds a list of `Rule(setting, when, value, reason)` entries checked in order; the first match wins for
@@ -72,9 +75,25 @@ enclosure. Verdict: `good` ≥ 70, `ok` ≥ 40, else `poor`; the lowest-scoring 
   `filament used [mm]`, `filament used [g]`). The waste split sums relative E moves per `;TYPE:` section
   (`Support material`, `Support material interface`, `Skirt/Brim`, and raft layers), converted to grams with the
   filament diameter and density.
-- Rough estimate: volume × (infill share + wall share) × density for weight; time from weight ÷ the material's flow
-  rate × 1.6 for travel and slow moves. Labelled `rough` with the reason.
+- Rough estimate: shell = min(volume, area × walls × line width); plastic = shell + (volume − shell) × infill;
+  weight = plastic × density; time = plastic ÷ the lower of the material's flow limit and the printer's typical
+  speed × line width × layer height, × 1.5 for travel and slow moves. Labelled `rough` with the reason.
 - Simplification over 300,000 triangles with `fast_simplification` to 300,000.
+- Speeds: perimeters at 0.8 × the printer's typical speed, outer wall 0.5 ×, infill 1.0 ×, top surfaces 0.5 ×,
+  travel 2 × (capped at the printer's maximum). The material's maximum flow then caps them, as in any slicer.
+- Support threshold: PrusaSlicer measures slope from horizontal, so `support_material_threshold = 90 − overhang limit`.
+- `arc_fitting = disabled`, so every move is a straight line the preview can draw.
+
+## Toolpath (`planning/toolpath.py`)
+- One pass over the G-code lines. State: position, feed rate, current layer (`;LAYER_CHANGE` then `;Z:`), current
+  kind (`;TYPE:`). A `G1` with X or Y and a positive E is an extrusion segment.
+- Kinds map from PrusaSlicer's `;TYPE:` names to the 12 kinds in Requirement 7.1.
+- Arrays: segments `float32 (N, 4)` (x0, y0, x1, y1), kind `uint8 (N,)`, layer z `float32 (L,)`, layer start
+  `uint32 (L,)`. Time per segment = length ÷ feed rate, summed per layer and kind.
+- Binary form: 4-byte header length, a JSON header (kinds, layer z, layer starts, per-kind grams and times, thinned
+  flag, settings hash), then the segment and kind arrays, each 4-byte aligned.
+- Thinning keeps every k-th infill segment, with the smallest k that fits 3 million.
+- Raft layers come out of PrusaSlicer as support; the support in the first `raft_layers` layers counts as adhesion.
 
 ## Testing
 - Profiles: every built-in file validates; ids are unique; custom profiles fill and report defaults.
@@ -87,4 +106,7 @@ enclosure. Verdict: `good` ≥ 70, `ok` ≥ 40, else `poor`; the lowest-scoring 
 - Slicer: the calibration cube slices; time and weight are in a plausible range (20 mm cube at 15% infill: 5 to
   15 g, 10 to 60 min); supports add support weight on the wedge with supports on and none with them off; a brim
   adds skirt/brim weight; a forced failure (bad binary path) gives a `rough` estimate with a reason; a timeout
-  gives `rough` too.
+  gives `rough` too; every slicer estimate carries the note from Requirement 6.7.
+- Toolpath: the cube's toolpath has one layer per layer height (first layer aside), its top z equals the cube's
+  height, its per-kind grams add up to the slicer's total within 2%; the binary form round-trips; thinning keeps
+  every non-infill move; timing targets from Requirement 7.6.
