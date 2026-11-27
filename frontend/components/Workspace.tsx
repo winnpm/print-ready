@@ -4,6 +4,7 @@ import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { EstimateCard } from "@/components/cards/EstimateCard";
+import { ChatPanel } from "@/components/chat/ChatPanel";
 import { OrientationCard } from "@/components/cards/OrientationCard";
 import { RisksCard } from "@/components/cards/RisksCard";
 import { SettingsCard } from "@/components/cards/SettingsCard";
@@ -272,7 +273,9 @@ export default function Workspace() {
               {!job.repair.watertight && (
                 <p className="warn-note">The model has holes that repair could not close. Results may be incomplete.</p>
               )}
-              <div className="assistant-slot" />
+              <ChatPanel jobId={job.job_id} onChanged={() => {
+                void api.getJob(job.job_id).then((j) => { setJob(j); void refreshList(); }).catch(() => undefined);
+              }} />
             </>
           )}
         </main>
