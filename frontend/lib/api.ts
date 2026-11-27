@@ -144,6 +144,9 @@ export const analyze = (id: string) => json<Job>(`/api/jobs/${id}/analyze`, { me
 export const orientations = (id: string) => json<OrientationCandidate[]>(`/api/jobs/${id}/orientations`);
 export const recommend = (id: string) => json<Job>(`/api/jobs/${id}/recommend`, { method: "POST" });
 export const sliceJob = (id: string) => json<Job>(`/api/jobs/${id}/slice`, { method: "POST" });
+export const findSavings = (id: string) => json<Job>(`/api/jobs/${id}/saver`, { method: "POST" });
+export const applySavings = (job: Job) =>
+  json<Job>(`/api/jobs/${job.job_id}/saver/apply`, { method: "POST", json: { version: job.version } });
 
 export const meshData = (id: string) => binary(`/api/jobs/${id}/mesh`);
 export const toolpathData = (id: string) => binary(`/api/jobs/${id}/toolpath`);

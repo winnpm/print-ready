@@ -263,6 +263,33 @@ def scale_model(ws: Workspace, job_id: str, inp: ScaleInput) -> ToolOutcome:
                        f"Scaled by {inp.factor:g} to {size[0]} x {size[1]} x {size[2]} mm", changed=True)
 
 
+def savings_of(job: Job) -> dict[str, Any] | None:
+    sv = job.results.saver
+    if sv is None:
+        return None
+    return {"changes": [c.model_dump() for c in sv.changes], "left_out_because_they_add_a_risk": sv.dropped,
+            "plastic_now_g": sv.current.filament_g, "plastic_after_g": sv.proposed.filament_g if sv.proposed else None,
+            "saved_g": sv.saved_g, "saved_percent": round(sv.saved_share * 100, 1),
+            "saved_minutes": round(sv.saved_s / 60, 1), "saved_cost": sv.saved_cost, "currency": sv.current.currency,
+            "already_lean": sv.lean, "out_of_date": "saver" in job.stale}
+
+
+def find_material_savings(ws: Workspace, job_id: str, _: NoInput) -> ToolOutcome:
+    job = services.material_saver(ws, job_id)
+    sv = savings_of(job)
+    summary = ("Settings are already lean" if sv["already_lean"] else
+               f"Found savings: {sv['saved_g']:.1f} g ({sv['saved_percent']:.0f}%) less plastic")
+    return ToolOutcome({"savings": sv}, summary)
+
+
+def apply_material_savings(ws: Workspace, job_id: str, _: NoInput) -> ToolOutcome:
+    job = services.get_job(ws, job_id)
+    sv = savings_of(job)
+    job = services.apply_material_saver(ws, job_id, job.version)
+    return ToolOutcome({"applied": sv, "settings": _settings(job), "status": status_of(job)},
+                       f"Applied the material saver ({sv['saved_g']:.1f} g less)", changed=True)
+
+
 def undo_last_change(ws: Workspace, job_id: str, _: NoInput) -> ToolOutcome:
     job = services.get_job(ws, job_id)
     label = job.undo_label
@@ -312,6 +339,10 @@ TOOLS = [
          "seconds.", NoInput, estimate_print),
     Tool("scale_model", "Scale the whole model. Only when the user asked for it in this chat.", ScaleInput,
          scale_model),
+    Tool("find_material_savings", "Work out lighter settings that keep what the part needs, and slice both to "
+         "measure the plastic, time and cost saved. Does not change anything.", NoInput, find_material_savings),
+    Tool("apply_material_savings", "Apply the savings found by find_material_savings. Only after the user agrees.",
+         NoInput, apply_material_savings),
     Tool("undo_last_change", "Take back the most recent change to the part (by the user or by you), when the user "
          "asks to undo or go back.", NoInput, undo_last_change),
 ]

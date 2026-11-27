@@ -285,6 +285,22 @@ export interface Estimate {
 
 export type Full<T> = { [K in keyof T]-?: Exclude<T[K], undefined> };
 
+export interface Savings {
+  settings_hash: string;
+  proposed_hash: string;
+  changes: { setting: string; value: string | number; reason: string }[];
+  /** Changes left out because they added a risk */
+  dropped: string[];
+  current: Full<Estimate>;
+  proposed: Full<Estimate> | null;
+  saved_g: number;
+  saved_share: number;
+  saved_s: number;
+  saved_cost: number;
+  /** Less than 3% to save */
+  lean: boolean;
+}
+
 export interface Results {
   risks: (Omit<Full<RiskReport>, "risks"> & { risks: Full<Risk>[] }) | null;
   orientations: OrientationCandidate[] | null;
@@ -293,6 +309,7 @@ export interface Results {
   recommendation_hash: string;
   estimate: Full<Estimate> | null;
   toolpath_hash: string;
+  saver: Savings | null;
 }
 
 export interface Readiness {
@@ -305,7 +322,7 @@ export interface Readiness {
   ready: boolean;
 }
 
-export type ResultName = "risks" | "orientations" | "recommendation" | "estimate" | "toolpath";
+export type ResultName = "risks" | "orientations" | "recommendation" | "estimate" | "toolpath" | "saver";
 
 export interface Job {
   job_id: string;

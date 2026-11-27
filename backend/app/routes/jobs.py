@@ -98,6 +98,16 @@ def undo(job_id: str, body: Versioned, ws: Workspace = Depends(workspace)) -> Jo
     return services.undo(ws, job_id, body.version)
 
 
+@router.post("/{job_id}/saver")
+def material_saver(job_id: str, ws: Workspace = Depends(workspace)) -> Job:
+    return services.material_saver(ws, job_id)
+
+
+@router.post("/{job_id}/saver/apply")
+def apply_material_saver(job_id: str, body: Versioned, ws: Workspace = Depends(workspace)) -> Job:
+    return services.apply_material_saver(ws, job_id, body.version)
+
+
 @router.post("/{job_id}/analyze")
 def analyze(job_id: str, ws: Workspace = Depends(workspace)) -> Job:
     return services.analyze(ws, job_id)

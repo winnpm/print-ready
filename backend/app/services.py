@@ -14,7 +14,8 @@ from . import profiles as prof
 from .config import load_settings
 from .db import Database, Workspace
 from .geometry import GeometryError, guess_units, load_model, measure, repair, scaled
-from .jobs import Job, UndoEntry
+from .jobs import Job, SaverChange, Savings, UndoEntry
+from .planning import saver as saver_rules
 from .limits import (JOBS_PER_WORKSPACE, SLICES_PER_WORKSPACE_HOUR, UPLOADS_PER_WORKSPACE_HOUR,
                      WORKSPACE_IDLE_DAYS, WORKSPACES_PER_ADDRESS_HOUR, limiter)
 from .planning.orient import find_orientations
@@ -314,7 +315,8 @@ def _versioned(ws: Workspace, job_id: str, version: int) -> Job:
     return job
 
 
-def update_settings(ws: Workspace, job_id: str, changes: dict[str, Any], version: int) -> Job:
+def update_settings(ws: Workspace, job_id: str, changes: dict[str, Any], version: int,
+                    label: str | None = None) -> Job:
     job = _versioned(ws, job_id, version)
     before, old = _setup(job), job.settings
     unknown = sorted(set(changes) - set(PrintSettings.model_fields))
@@ -333,9 +335,9 @@ def update_settings(ws: Workspace, job_id: str, changes: dict[str, Any], version
         job.settings_reviewed = True
     if "material_id" in changes:
         job.material_chosen = True
-    label = describe_change(old, job.settings)
-    if label:
-        _remember(job, before, label)
+    what = describe_change(old, job.settings)
+    if what:
+        _remember(job, before, label or what)
     return _save(ws, job)
 
 
@@ -457,6 +459,88 @@ def slice_job(ws: Workspace, job_id: str) -> Job:
         store.finish(job_id)
     _index(job)
     return job
+
+
+# ======================================================== material saver ===
+
+SAVER_DIR = "saver"
+
+
+def _fresh_estimate(job: Job):
+    e = job.results.estimate
+    return e if e is not None and e.settings_hash == job.settings_hash else None
+
+
+def material_saver(ws: Workspace, job_id: str) -> Job:
+    """Work out lighter settings, check they add no risk, and slice both to show what is saved."""
+    job = _owned(ws, job_id)
+    _rehash(ws, job)
+    if job.results.saver is not None and job.results.saver.settings_hash == job.settings_hash:
+        return job
+    p, m = profiles_for(ws, job.settings)
+    mesh = store.mesh(job)
+    fresh = job.results.risks if job.results.risks and job.results.risks.settings_hash == job.settings_hash else None
+    base = fresh or _scan(ws, job)
+
+    trial, kept, dropped = job.settings, [], []
+    for prop in saver_rules.proposals(job.settings, job.context, base):
+        candidate = PrintSettings.model_validate({**trial.model_dump(), prop.setting: prop.value})
+        report = run_analyze(mesh, candidate.rotation, print_setup(p, m, candidate), job.units, job.repair)
+        if saver_rules.worse(base, report):
+            dropped.append(prop.reason)
+            continue
+        trial = candidate
+        kept.append(prop)
+
+    current = _fresh_estimate(job)
+    if current is None:
+        job = slice_job(ws, job_id)
+        current = job.results.estimate
+    preview = job.model_copy(update={"settings": trial})
+    _rehash(ws, preview)
+    proposed = None
+    if kept:
+        limiter.hit(f"slice:{ws.id}", SLICES_PER_WORKSPACE_HOUR, "slices")
+        folder = store.dir(job_id) / SAVER_DIR
+        proposed, path = slice_part(mesh, p, m, trial, folder, preview.settings_hash, ws.currency)
+        if path is not None:
+            (folder / TOOLPATH).write_bytes(path.to_bytes())
+    saved_g = (current.filament_g - proposed.filament_g) if proposed else 0.0
+    share = saved_g / current.filament_g if current.filament_g > 0 else 0.0
+    savings = Savings(
+        settings_hash=job.settings_hash, proposed_hash=preview.settings_hash,
+        changes=[SaverChange(setting=k.setting, value=getattr(k.value, "value", k.value), reason=k.reason) for k in kept],
+        dropped=dropped, current=current, proposed=proposed, saved_g=round(saved_g, 2), saved_share=round(share, 4),
+        saved_s=round(current.time_s - proposed.time_s, 1) if proposed else 0.0,
+        saved_cost=round(current.cost - proposed.cost, 2) if proposed else 0.0,
+        lean=not kept or share < saver_rules.LEAN_SHARE)
+    job = store.update(job_id, lambda j: setattr(j.results, "saver", savings))
+    _index(job)
+    return job
+
+
+def apply_material_saver(ws: Workspace, job_id: str, version: int) -> Job:
+    job = _versioned(ws, job_id, version)
+    _rehash(ws, job)
+    sv = job.results.saver
+    if sv is None or sv.settings_hash != job.settings_hash:
+        raise BadRequest("The settings changed since the savings were worked out. Find the savings again.")
+    if not sv.changes:
+        raise BadRequest("There is nothing to change: the settings are already lean.")
+    job = update_settings(ws, job_id, {c.setting: c.value for c in sv.changes}, version, label="the material saver")
+    folder = store.dir(job_id) / SAVER_DIR
+    if sv.proposed is not None and job.settings_hash == sv.proposed_hash and (folder / GCODE).exists():
+        # The proposal was already sliced with exactly these settings: use that slice instead of slicing again.
+        shutil.move(str(folder / GCODE), str(store.path(job_id, GCODE)))
+        has_path = (folder / TOOLPATH).exists()
+        if has_path:
+            shutil.move(str(folder / TOOLPATH), str(store.path(job_id, TOOLPATH)))
+
+        def keep(j: Job) -> None:
+            j.results.estimate = sv.proposed
+            j.results.toolpath_hash = sv.proposed_hash if has_path else ""
+        store.update(job_id, keep)
+    return analyze(ws, job_id)
 
 
 # ============================================================== downloads ===

@@ -202,6 +202,7 @@ select, input[type="text"], input[type="number"], input:not([type]) {
 .sev-label { display: inline-flex; align-items: center; gap: 0.25rem; font-size: 0.8rem; font-weight: 600; }
 .sev-icon { flex: none; }
 
+.saver-list { padding-left: 1.1rem; margin: 0.4rem 0; display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.9rem; }
 .orient-list { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 0.45rem; }
 .orient { border: 1px solid var(--line); border-radius: 6px; padding: 0.5rem 0.6rem; }
 .orient.current { border-color: var(--accent); background: #f3f7fd; }

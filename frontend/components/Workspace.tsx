@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { EstimateCard } from "@/components/cards/EstimateCard";
 import { ChatPanel } from "@/components/chat/ChatPanel";
 import { OrientationCard } from "@/components/cards/OrientationCard";
+import { SaverCard } from "@/components/cards/SaverCard";
 import { RisksCard } from "@/components/cards/RisksCard";
 import { SettingsCard } from "@/components/cards/SettingsCard";
 import { DropZone } from "@/components/DropZone";
@@ -319,6 +320,9 @@ export default function Workspace() {
               <SettingsCard job={job} profiles={profiles} busy={!!busy} onChange={changeSettings}
                             onRecommend={() => recommend()} onIntake={() => setIntake(true)}
                             onAddPrinter={addPrinter} onAddMaterial={addMaterial} />
+              <SaverCard job={job} busy={!!busy}
+                         onFind={() => run("Trying lighter settings and slicing both…", async () => applyJob(await api.findSavings(job.job_id)))}
+                         onApply={() => run("Applying the lighter settings…", async () => applyJob(await api.applySavings(job)))} />
               <EstimateCard job={job} busy={busy === "Slicing with PrusaSlicer…"} gcodeHref={gcodeHref} onSlice={slice}
                             onPreview={() => setMode("preview")} />
             </>

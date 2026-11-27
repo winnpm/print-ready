@@ -8,9 +8,11 @@
       the smoke test undoes with the button and with Ctrl+Z. _Requirements: A_
 
 ## B. Material saver
-- [ ] B1. `planning/saver.py`: candidate rules, drop rules that add a risk. _Requirements: B1-B3_
-- [ ] B2. Slice both, report savings, `apply`; API, assistant tool, card. _Requirements: B4-B6_
-- [ ] B3. Tests. _Requirements: B_
+- [x] B1. `planning/saver.py`: candidate rules, drop rules that add a risk. _Requirements: B1-B3_
+- [x] B2. Slice both, report savings, `apply`; API, assistant tool, card. _Requirements: B4-B6_
+- [x] B3. Tests: 8 example tests and a property test (proposals only ever lighten and keep the limits);
+      checked that removing the risk re-check fails its test; the smoke test finds, applies and undoes savings.
+      Applying reuses the proposal's slice, so no second slice is needed. _Requirements: B_
 
 ## C. Cut tool
 - [ ] C1. `geometry/cut.py` with manifold3d, plane from print position to model frame. _Requirements: C1, C2_

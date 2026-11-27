@@ -80,5 +80,15 @@ test("upload, intake, risks, orientation, slice, preview, download", async ({ pa
   await page.keyboard.press("Control+z"); // the turn before that, from the keyboard
   await expect(page.getByRole("button", { name: /^Undo: recommended settings|^Undo: what the part is for/ })).toBeVisible();
 
+  // The material saver: find savings, use them, then undo.
+  await page.getByRole("button", { name: /Use less plastic/ }).click();
+  await page.getByRole("button", { name: "Find savings" }).click();
+  await expect(page.getByText("Plastic saved")).toBeVisible({ timeout: 60_000 });
+  await shot(page, "08-saver");
+  await page.getByRole("button", { name: "Use these settings" }).click();
+  await expect(page.getByRole("button", { name: "Undo: the material saver" })).toBeVisible();
+  await page.getByRole("button", { name: "Undo: the material saver" }).click();
+  await expect(page.getByLabel("Walls", { exact: true })).toHaveValue("4");
+
   expect(problems, problems.join("\n")).toEqual([]);
 });

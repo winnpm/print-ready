@@ -32,7 +32,7 @@ function job(overrides: Partial<Job> = {}): Job {
         summary: "1 critical problem, 1 note", settings_hash: "h2", not_checked: [],
       },
       orientations: null, orientations_key: "", recommendation: null, recommendation_hash: "",
-      estimate: null, toolpath_hash: "",
+      estimate: null, toolpath_hash: "", saver: null,
     },
     stale: [], readiness: { model_ok: true, risks_checked: true, critical: 1, warnings: 0, settings_reviewed: true,
                             estimate_fresh: false, ready: false },

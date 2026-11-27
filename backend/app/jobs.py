@@ -9,6 +9,26 @@ from .schemas import (Estimate, MeshStats, OrientationCandidate, PartContext, Pr
                       RepairReport, RiskReport, Severity, UnitsGuess)
 
 
+class SaverChange(BaseModel):
+    setting: str
+    value: str | int | float
+    reason: str
+
+
+class Savings(BaseModel):
+    settings_hash: str = Field(description="The settings it was worked out from")
+    proposed_hash: str = Field(description="The settings hash once the proposal is applied")
+    changes: list[SaverChange]
+    dropped: list[str] = Field(default_factory=list, description="Changes left out because they added a risk")
+    current: Estimate
+    proposed: Estimate | None = None
+    saved_g: float = 0.0
+    saved_share: float = 0.0
+    saved_s: float = 0.0
+    saved_cost: float = 0.0
+    lean: bool = Field(description="Less than 3% to save: the settings are already lean")
+
+
 class Results(BaseModel):
     risks: RiskReport | None = None
     orientations: list[OrientationCandidate] | None = None
@@ -17,6 +37,7 @@ class Results(BaseModel):
     recommendation_hash: str = Field("", description="Settings hash right after the recommendation was applied")
     estimate: Estimate | None = None
     toolpath_hash: str = ""
+    saver: Savings | None = None
 
 
 class UndoEntry(BaseModel):
@@ -81,6 +102,8 @@ class Job(BaseModel):
             out.append("estimate")
         if r.toolpath_hash and r.toolpath_hash != self.settings_hash:
             out.append("toolpath")
+        if r.saver is not None and r.saver.settings_hash != self.settings_hash:
+            out.append("saver")
         return out
 
     @computed_field  # type: ignore[prop-decorator]
