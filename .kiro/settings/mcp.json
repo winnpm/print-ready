@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "printready": {
+      "command": "docker",
+      "args": [
+        "compose", "run", "--rm", "-T", "--no-deps",
+        "-v", "./:/work:ro",
+        "backend", "python", "-m", "app.mcp_server"
+      ],
+      "disabled": false,
+      "autoApprove": ["list_models", "list_profiles", "check_model"]
+    }
+  }
+}
