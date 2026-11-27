@@ -7,11 +7,45 @@ import shapely
 from ..schemas import Risk, RiskType, Severity
 from .context import CheckContext, new_risk
 from .regions import connected_regions, region_labels, weighted_centre
+from .thickness import blocked_below
 
 FLAT_DEG = 80.0               # leaning out more than this is a flat underside, handled as a bridge
 MIN_REGION_MM2 = 4.0          # smaller areas are ignored
 CRITICAL_OVERHANG_MM2 = 400.0
 MAX_DISTANCE_POINTS = 5000    # points sampled per region when measuring how far it is from support
+
+
+BLOCKED_SHARE = 0.5           # more than this much of a region with the model below it: bed supports can't reach
+
+
+def _support_reach(ctx: CheckContext, faces: np.ndarray) -> str:
+    """'none' (supports off), 'held' (supports will be printed under it) or 'blocked' (bed-only supports can't)."""
+    mode = ctx.setup.supports
+    if mode == "off":
+        return "none"
+    if mode == "bed_only" and blocked_below(ctx, faces) > BLOCKED_SHARE:
+        return "blocked"
+    return "held"
+
+
+def _held_risk(type_: RiskType, ctx: CheckContext, faces: np.ndarray, what: str, **metrics) -> Risk:
+    return new_risk(
+        type_, Severity.info, f"{what} held up by supports",
+        f"Supports will be printed under this {what.lower()} and snapped off afterwards. The surface there comes out "
+        "rougher than the rest.",
+        "Nothing to do. If this surface must look good, try another way up instead of supports.",
+        faces=faces, location=weighted_centre(ctx.mesh, faces), held_by_supports=True, **metrics,
+    )
+
+
+def _blocked_risk(type_: RiskType, ctx: CheckContext, faces: np.ndarray, what: str, **metrics) -> Risk:
+    return new_risk(
+        type_, Severity.warning, f"Bed supports can't reach this {what.lower()}",
+        f"Supports are set to start from the bed only, but another part of the model is below this {what.lower()}, "
+        "so nothing will hold it up.",
+        "Set supports to everywhere, or turn the part so this surface faces up or lies on the bed.",
+        faces=faces, location=weighted_centre(ctx.mesh, faces), held_by_supports=True, **metrics,
+    )
 
 
 def check_overhangs(ctx: CheckContext) -> list[Risk]:
@@ -24,14 +58,21 @@ def check_overhangs(ctx: CheckContext) -> list[Risk]:
         if area < MIN_REGION_MM2:
             continue
         worst = float(lean[faces].max())
+        numbers = {"area_mm2": area, "max_angle_deg": worst, "limit_deg": limit}
+        reach = _support_reach(ctx, faces)
+        if reach == "held":
+            risks.append(_held_risk(RiskType.overhang, ctx, faces, "Overhang", **numbers))
+            continue
+        if reach == "blocked":
+            risks.append(_blocked_risk(RiskType.overhang, ctx, faces, "Overhang", **numbers))
+            continue
         severity = Severity.critical if area > CRITICAL_OVERHANG_MM2 else Severity.warning
         risks.append(new_risk(
             RiskType.overhang, severity, "Overhang needs support",
             f"About {area:.0f} mm² of surface leans out up to {worst:.0f}° from vertical. Past "
             f"{limit:.0f}° each layer has too little underneath it, so it droops or curls.",
             "Turn on supports for this area, or rotate the part so this surface faces up or lies on the bed.",
-            faces=faces, location=weighted_centre(ctx.mesh, faces),
-            area_mm2=area, max_angle_deg=worst, limit_deg=limit,
+            faces=faces, location=weighted_centre(ctx.mesh, faces), **numbers,
         ))
     return risks
 
@@ -49,6 +90,18 @@ def check_bridges(ctx: CheckContext) -> list[Risk]:
         area = float(ctx.areas[faces].sum())
         where = weighted_centre(ctx.mesh, faces)
         height = float(ctx.centroids[faces, 2].mean())
+        span = None
+        if anchors[i] is not None:
+            points = _region_points(ctx, faces, rng)
+            span = 2.0 * float(shapely.distance(shapely.points(points), anchors[i]).max())
+        needs_help = anchors[i] is None or span > limit
+        reach = _support_reach(ctx, faces) if needs_help else "none"
+        if reach in ("held", "blocked"):
+            maker = _held_risk if reach == "held" else _blocked_risk
+            what = "Bridge" if anchors[i] is not None else "Flat underside"
+            extra = {"span_mm": span, "limit_mm": limit} if span is not None else {}
+            risks.append(maker(RiskType.bridge, ctx, faces, what, area_mm2=area, height_mm=height, **extra))
+            continue
         if anchors[i] is None:
             risks.append(new_risk(
                 RiskType.bridge, Severity.warning, "Flat underside with nothing below",
@@ -58,15 +111,13 @@ def check_bridges(ctx: CheckContext) -> list[Risk]:
                 faces=faces, location=where, area_mm2=area, height_mm=height,
             ))
             continue
-        points = _region_points(ctx, faces, rng)
-        reach = float(shapely.distance(shapely.points(points), anchors[i]).max())
-        span = 2.0 * reach
+        farthest = span / 2.0
         ok = span <= limit
         risks.append(new_risk(
             RiskType.bridge, Severity.info if ok else Severity.warning,
             "Short bridge" if ok else "Long bridge will sag",
             f"A flat underside of about {area:.0f} mm² is held up only at its edges. Its farthest point is "
-            f"{reach:.1f} mm from support, so it spans about {span:.0f} mm "
+            f"{farthest:.1f} mm from support, so it spans about {span:.0f} mm "
             f"({'within' if ok else 'beyond'} the {limit:.0f} mm this material can bridge).",
             "This should print fine with the part cooling fan on." if ok else
             "Turn on supports under it, add a pillar in the middle, or rotate the part.",

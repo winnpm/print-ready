@@ -184,6 +184,38 @@ def test_cantilever_is_not_a_short_bridge():
     assert risks and all(r.severity == Severity.warning for r in risks)
 
 
+def _wedge_on_slab():
+    """The overhang wedge standing on a wide slab: its overhangs have the slab straight below them."""
+    wedge = SAMPLES["02_overhang_wedge.stl"][0]()
+    wedge.apply_translation((0, 0, 2))
+    return trimesh.boolean.union([wedge, box((60, 10, 2), at=(-20, 0, 0))], engine="manifold")
+
+
+def test_supports_turn_overhangs_into_notes():
+    wedge = SAMPLES["02_overhang_wedge.stl"][0]()
+    for mode in ("bed_only", "everywhere"):
+        risks = found(run(wedge, setup=PrintSetup(supports=mode)), RiskType.overhang)
+        assert risks and all(r.severity == Severity.info and r.metrics["held_by_supports"] for r in risks)
+        assert "held up by supports" in risks[0].title
+
+
+def test_bed_supports_cannot_reach_an_overhang_above_the_model():
+    part = _wedge_on_slab()
+    blocked = found(run(part, setup=PrintSetup(supports="bed_only")), RiskType.overhang)
+    assert blocked and all(r.severity == Severity.warning and "can't reach" in r.title for r in blocked)
+    held = found(run(part, setup=PrintSetup(supports="everywhere")), RiskType.overhang)
+    assert held and all(r.severity == Severity.info for r in held)
+
+
+def test_supports_hold_a_long_bridge_but_a_short_one_stays_a_note():
+    long = trimesh.boolean.union(
+        [box((10, 10, 15)), box((10, 10, 15), at=(40, 0, 0)), box((50, 10, 3), at=(0, 0, 15))], engine="manifold")
+    held = found(run(long, setup=PrintSetup(supports="bed_only")), RiskType.bridge)[0]
+    assert held.severity == Severity.info and held.metrics["held_by_supports"]
+    short = found(run(SAMPLES["07_short_bridge.stl"][0](), setup=PrintSetup(supports="bed_only")), RiskType.bridge)[0]
+    assert short.title == "Short bridge" and "held_by_supports" not in short.metrics
+
+
 def test_floating_ceiling_has_nothing_below():
     report = run(SAMPLES["11_floating_piece.stl"][0]())
     assert any("nothing below" in r.title for r in found(report, RiskType.bridge))

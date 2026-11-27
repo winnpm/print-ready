@@ -40,9 +40,10 @@ class Facts:
         facts = cls(**kw)
         for r in report.risks if report else []:
             serious = r.severity in (Severity.critical, Severity.warning)
-            if r.type == RiskType.overhang and serious:
+            held = bool(r.metrics.get("held_by_supports"))  # needs support, and supports are already on
+            if r.type == RiskType.overhang and (serious or held):
                 facts.support_areas += 1
-            elif r.type == RiskType.bridge and r.severity == Severity.warning:
+            elif r.type == RiskType.bridge and (r.severity == Severity.warning or held):
                 facts.support_areas += 1
             elif r.type == RiskType.thin_wall:
                 t = r.metrics.get("thinnest_mm")

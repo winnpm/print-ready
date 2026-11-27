@@ -98,6 +98,13 @@ def _counts(job: Job) -> str:
     return ", ".join(parts)
 
 
+def status_of(job: Job) -> dict[str, Any]:
+    """Where the part stands now (the state sent at the start of the turn may be out of date)."""
+    r = job.readiness
+    return {"ready_to_print": r.ready, "critical": r.critical, "warnings": r.warnings,
+            "estimate_up_to_date": r.estimate_fresh, "out_of_date": job.stale}
+
+
 def estimate_of(job: Job) -> dict[str, Any] | None:
     e = job.results.estimate
     if e is None:
@@ -144,8 +151,7 @@ def snapshot(ws: Workspace, job: Job) -> dict[str, Any]:
         "what_it_is_for": ctx or "not said yet",
         "risks": risks_of(job) if job.results.risks else "not checked yet",
         "estimate": estimate_of(job) or "not sliced yet",
-        "out_of_date": job.stale,
-        "ready_to_print": job.readiness.ready,
+        "status": status_of(job),
         "available_printer_ids": printers,
         "available_material_ids": materials,
     }
@@ -159,7 +165,7 @@ def check_risks(ws: Workspace, job_id: str, _: NoInput) -> ToolOutcome:
     job = services.analyze(ws, job_id)
     report = job.results.risks
     return ToolOutcome({"summary": report.summary if report else "", "risks": risks_of(job),
-                        "not_checked": report.not_checked if report else []},
+                        "not_checked": report.not_checked if report else [], "status": status_of(job)},
                        f"Checked print risks: {_counts(job)}")
 
 
@@ -181,7 +187,8 @@ def apply_orientation(ws: Workspace, job_id: str, inp: OrientationInput) -> Tool
     job = services.get_job(ws, job_id)
     services.update_settings(ws, job_id, {"rotation": chosen.rotation}, job.version)
     job = services.analyze(ws, job_id)
-    return ToolOutcome({"applied": inp.index, "reason": chosen.reason, "risks": risks_of(job)},
+    return ToolOutcome({"applied": inp.index, "reason": chosen.reason, "risks": risks_of(job),
+                        "status": status_of(job)},
                        f"Turned the part: {chosen.reason}", changed=True)
 
 
@@ -192,7 +199,10 @@ def update_part_context(ws: Workspace, job_id: str, inp: ContextInput) -> ToolOu
         raise services.BadRequest("Give at least one of: use, environment, priorities, flexible.")
     merged = {**job.context.model_dump(mode="json"), **given}
     job = services.update_context(ws, job_id, merged, job.version)
-    words = ", ".join(f"{k} {v if not isinstance(v, list) else ' and '.join(v)}" for k, v in given.items())
+    shown = {k: v for k, v in given.items() if v not in (False, [])}
+    words = ", ".join(("it must bend" if k == "flexible" else
+                       f"{k} {' and '.join(v) if isinstance(v, list) else str(v).replace('_', ' ')}")
+                      for k, v in shown.items()) or "what the part is for"
     return ToolOutcome({"context": job.context.model_dump(mode="json")}, f"Noted {words}", changed=True)
 
 
@@ -210,7 +220,7 @@ def update_settings(ws: Workspace, job_id: str, inp: SettingsInput) -> ToolOutco
     job = services.analyze(ws, job_id)
     after = job.settings.model_dump(mode="json")
     diff = _changed_list(before, {k: after[k] for k in changes})
-    return ToolOutcome({"settings": _settings(job), "risks_now": _counts(job), "risks": risks_of(job)},
+    return ToolOutcome({"settings": _settings(job), "risks": risks_of(job), "status": status_of(job)},
                        f"Changed {diff}" if diff else "Settings already matched", changed=bool(diff))
 
 
@@ -219,7 +229,7 @@ def recommend_settings(ws: Workspace, job_id: str, _: NoInput) -> ToolOutcome:
     rec = job.results.recommendation
     reasons = [{"setting": r.setting, "value": r.value, "reason": r.reason} for r in rec.reasons] if rec else []
     return ToolOutcome({"settings": _settings(job), "reasons": reasons, "warnings": rec.warnings if rec else [],
-                        "risks_now": _counts(job)},
+                        "risks": risks_of(job), "status": status_of(job)},
                        f"Recommended settings ({job.settings.material_id}, {job.settings.layer_mm} mm layers, "
                        f"{job.settings.infill_percent}% infill)", changed=True)
 
@@ -239,7 +249,7 @@ def estimate_print(ws: Workspace, job_id: str, _: NoInput) -> ToolOutcome:
     if est is None:
         raise services.BadRequest("The slice gave no estimate.")
     word = "Sliced" if est["source"] == "slicer" else "Made a rough estimate"
-    return ToolOutcome({"estimate": est}, f"{word}: {est['print_time_min']:.0f} min, {est['filament_g']:.1f} g")
+    return ToolOutcome({"estimate": est, "status": status_of(job)}, f"{word}: {est['print_time_min']:.0f} min, {est['filament_g']:.1f} g")
 
 
 def scale_model(ws: Workspace, job_id: str, inp: ScaleInput) -> ToolOutcome:
@@ -249,7 +259,7 @@ def scale_model(ws: Workspace, job_id: str, inp: ScaleInput) -> ToolOutcome:
     job = services.get_job(ws, job_id)
     job = services.scale(ws, job_id, inp.factor, job.version)
     size = [round(v, 1) for v in job.stats.size]
-    return ToolOutcome({"size_mm": size, "risks_now": _counts(job)},
+    return ToolOutcome({"size_mm": size, "risks": risks_of(job), "status": status_of(job)},
                        f"Scaled by {inp.factor:g} to {size[0]} x {size[1]} x {size[2]} mm", changed=True)
 
 

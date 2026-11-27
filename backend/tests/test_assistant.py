@@ -200,7 +200,7 @@ def test_context_then_recommend(client, use_fake):
              [text("For an outdoor bracket I picked PETG.")])
     events = say(client, job, "it's a bracket for my balcony")
     summaries = [e["summary"] for e in events if e["type"] == "tool_done"]
-    assert summaries[0].startswith("Noted use load_bearing") and summaries[1].startswith("Recommended settings")
+    assert summaries[0].startswith("Noted use load bearing") and summaries[1].startswith("Recommended settings")
     after = client.get(f"/api/jobs/{job['job_id']}").json()
     assert after["context"]["use"] == "load_bearing" and after["settings"]["infill_percent"] == 40
 

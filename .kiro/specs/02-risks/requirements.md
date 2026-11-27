@@ -78,6 +78,17 @@ to fix before I print.
    `bridge` risk: it should print with good cooling.
 4. WHEN the span is greater THEN it SHALL be a warning `bridge` risk: the middle will sag without support.
 
+### Requirement 8a: When supports are on (added after the first live assistant run)
+The first version reported "Overhang needs support" even with supports switched on and 1.15 g of support sliced,
+so a correctly set-up part still showed warnings.
+1. WHEN supports are `everywhere`, an overhang, a long bridge or a flat underside with nothing below SHALL be an info
+   risk "… held up by supports", noting that the surface comes out rougher.
+2. WHEN supports are `from bed only` AND more than half of the region (sampled, up to 200 points) has another part of
+   the model straight below it THEN it SHALL stay a warning "Bed supports can't reach this …", suggesting supports
+   everywhere or another orientation. Otherwise it SHALL be the info risk of 8a.1.
+3. These risks SHALL carry `held_by_supports: true`, and the recommender SHALL still count them as needing supports,
+   so recommending again does not switch supports off.
+
 ### Requirement 9: Thin walls
 1. The engine SHALL measure wall thickness by casting a ray inward from sampled faces to the opposite surface.
 2. WHEN a region is thinner than the nozzle diameter THEN it SHALL be a critical `thin_wall` risk: the slicer

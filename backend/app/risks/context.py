@@ -25,6 +25,7 @@ class PrintSetup:
     overhang_limit_deg: float = 45.0
     bridge_limit_mm: float = 10.0
     warp_tendency: str = "low"
+    supports: str = "off"   # "off", "bed_only" or "everywhere"
 
     @property
     def line_width_mm(self) -> float:

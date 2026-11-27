@@ -111,6 +111,16 @@ def _report(name, setup=SETUP):
     return analyze(mesh, None, setup), measure(mesh)
 
 
+def test_recommending_again_with_supports_on_keeps_them_on():
+    """Overhangs held by supports are notes, but they still need the supports: no flip-flopping."""
+    supported = print_setup(X1C, material("pla"), PrintSettings(printer_id="bambu_x1c", supports="bed_only"))
+    report, stats = _report("02_overhang_wedge.stl", supported)
+    assert all(r.severity.value == "info" for r in report.risks if r.type.value == "overhang")
+    rec = recommend(report, stats, PartContext(), X1C, materials(),
+                    PrintSettings(printer_id="bambu_x1c", supports="bed_only"), False)
+    assert rec.settings.supports == SupportMode.bed_only
+
+
 def test_recommendation_follows_the_risks():
     report, stats = _report("02_overhang_wedge.stl")
     rec = recommend(report, stats, PartContext(), X1C, materials(), PrintSettings(printer_id="bambu_x1c"), False)

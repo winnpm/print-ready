@@ -14,6 +14,31 @@ MIN_REGION_MM2 = 1.0
 MAX_REGIONS = 10     # beyond this, one tier's regions are reported together
 
 
+def blocked_below(ctx: CheckContext, faces: np.ndarray, max_rays: int = 200) -> float:
+    """Share of `faces` (sampled) that have another part of the model straight below them, so supports from the
+    bed cannot reach them."""
+    if len(faces) == 0:
+        return 0.0
+    pick = np.asarray(faces)
+    if len(pick) > max_rays:
+        weights = ctx.areas[pick] / ctx.areas[pick].sum()
+        pick = np.sort(np.random.default_rng(0).choice(pick, max_rays, replace=False, p=weights))
+    origins = ctx.centroids[pick] - np.array([0.0, 0.0, 1e-3])
+    ends = origins.copy()
+    ends[:, 2] = -1.0
+    down = np.tile([0.0, 0.0, -1.0], (len(pick), 1))
+    rays, tris = _candidates(ctx.mesh, origins, ends)
+    keep = tris != pick[rays]
+    rays, tris = rays[keep], tris[keep]
+    if rays.size == 0:
+        return 0.0
+    t = _hit_distance(ctx.mesh.triangles[tris], origins[rays], down[rays])
+    hit = (t > 1e-6) & (t < origins[rays, 2] - ctx.setup.layer_mm)
+    blocked = np.zeros(len(pick), dtype=bool)
+    blocked[rays[hit]] = True
+    return float(blocked.mean())
+
+
 def wall_thickness(ctx: CheckContext) -> np.ndarray:
     """Thickness at each face in mm (inf where it was not measured or the ray left the part)."""
     mesh = ctx.mesh

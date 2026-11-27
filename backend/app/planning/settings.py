@@ -36,4 +36,5 @@ def print_setup(p: PrinterProfile, m: MaterialProfile, s: PrintSettings) -> Prin
         overhang_limit_deg=s.support_angle_deg or m.overhang_limit_deg,
         bridge_limit_mm=m.bridge_limit_mm,
         warp_tendency=m.warp_tendency,
+        supports=s.supports.value,
     )
