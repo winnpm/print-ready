@@ -20,6 +20,7 @@ from .planning.orient import rotation_to_down
 from .jobs import MAX_COPIES, MAX_PARTS, Job, Part, SaverChange, Savings, UndoEntry
 from .planning.plate import PlatePart, arrange, footprint, plate_checks
 from .planning import saver as saver_rules
+from .limits import heavy
 from .limits import (JOBS_PER_WORKSPACE, SLICES_PER_WORKSPACE_HOUR, UPLOADS_PER_WORKSPACE_HOUR,
                      WORKSPACE_IDLE_DAYS, WORKSPACES_PER_ADDRESS_HOUR, limiter)
 from .planning.orient import find_orientations
@@ -169,6 +170,7 @@ def _clean_name(filename: str) -> str:
     return (re.sub(r"[_\s]+", " ", stem).strip() or "Part")[:MAX_NAME]
 
 
+@heavy
 def upload(ws: Workspace, filename: str, data: bytes) -> Job:
     if len(db.job_ids(ws.id)) >= JOBS_PER_WORKSPACE:
         raise Conflict(f"You have {JOBS_PER_WORKSPACE} parts, the most a workspace can hold. Delete one first.")
@@ -375,6 +377,7 @@ def update_context(ws: Workspace, job_id: str, context: dict[str, Any], version:
     return _save(ws, job)
 
 
+@heavy
 def scale(ws: Workspace, job_id: str, factor: float, version: int) -> Job:
     job = _versioned(ws, job_id, version)
     try:
@@ -427,6 +430,7 @@ def _arrange(ws: Workspace, job: Job, everything: bool = False) -> None:
         q.positions = spots
 
 
+@heavy
 def _scan_part(job: Job, part: Part, s: PrintSettings, p: PrinterProfile, m: MaterialProfile,
                key: str) -> RiskReport:
     mesh = store.mesh(job, part)
@@ -486,6 +490,7 @@ def analyze(ws: Workspace, job_id: str) -> Job:
     return job
 
 
+@heavy
 def orientations(ws: Workspace, job_id: str) -> list[OrientationCandidate]:
     job = _owned(ws, job_id)
     _rehash(ws, job)
@@ -534,6 +539,7 @@ def _plate_items(job: Job) -> list[PlateItem]:
     return [PlateItem(q.part_id, q.name, store.mesh(job, q), q.rotation, list(q.positions)) for q in job.parts]
 
 
+@heavy
 def slice_job(ws: Workspace, job_id: str) -> Job:
     job = _owned(ws, job_id)
     limiter.hit(f"slice:{ws.id}", SLICES_PER_WORKSPACE_HOUR, "slices")
@@ -575,6 +581,7 @@ def _stand(piece: Any, outward: Any, rotation: Any, cut_area: float, layer_mm: f
     return rotation
 
 
+@heavy
 def cut_part(ws: Workspace, job_id: str, axis: str, position_mm: float, keep: str, version: int) -> Job:
     """Cut the selected part with a plane in print position. Keep one side ('lower' or 'upper'), or 'both': the
     upper piece becomes a new part on the plate."""
@@ -661,6 +668,7 @@ def _replan(ws: Workspace, job: Job) -> Job:
     return _save(ws, job)
 
 
+@heavy
 def add_part(ws: Workspace, job_id: str, filename: str, data: bytes, version: int) -> Job:
     """Add another model to the plate. It becomes the selected part."""
     job = _versioned(ws, job_id, version)
@@ -790,6 +798,7 @@ def _fresh_estimate(job: Job):
     return e if e is not None and e.settings_hash == job.settings_hash else None
 
 
+@heavy
 def material_saver(ws: Workspace, job_id: str) -> Job:
     """Work out lighter settings, check they add no risk, and slice both to show what is saved."""
     job = _owned(ws, job_id)

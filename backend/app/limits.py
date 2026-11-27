@@ -26,6 +26,11 @@ ASSISTANT_MAX_TOKENS = int(_env("ASSISTANT_MAX_TOKENS", 800))
 ASSISTANT_HISTORY = int(_env("ASSISTANT_HISTORY", 10))
 ASSISTANT_MAX_CHARS = 2000
 TRUST_PROXY = os.environ.get("TRUST_PROXY", "0") == "1"
+# Heavy steps (checking an upload, slicing, finding orientations...) at once on the whole server, so a small
+# instance cannot run out of memory when several visitors arrive together.
+HEAVY_JOBS = max(1, int(_env("HEAVY_JOBS", 1)))
+HEAVY_WAIT_S = _env("HEAVY_WAIT_S", 90)
+BUSY_MESSAGE = "The server is busy. Try again in a minute."
 
 
 class TooMany(Exception):
@@ -55,5 +60,37 @@ class RateLimiter:
             self._hits.clear()
 
 
+class HeavyGate:
+    """Lets at most `slots` heavy steps run at once. Re-entrant per thread: a heavy step that calls another (the
+    material saver slices) holds one slot. Waiting longer than `wait_s` raises TooMany."""
+
+    def __init__(self, slots: int, wait_s: float):
+        self._sem = threading.BoundedSemaphore(slots)
+        self._wait = wait_s
+        self._local = threading.local()
+
+    def __enter__(self) -> "HeavyGate":
+        depth = getattr(self._local, "depth", 0)
+        if depth == 0 and not self._sem.acquire(timeout=self._wait):
+            raise TooMany(BUSY_MESSAGE)
+        self._local.depth = depth + 1
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self._local.depth -= 1
+        if self._local.depth == 0:
+            self._sem.release()
+
+    def __call__(self, fn):  # use as a decorator
+        import functools
+
+        @functools.wraps(fn)
+        def wrapped(*args, **kwargs):
+            with self:
+                return fn(*args, **kwargs)
+        return wrapped
+
+
+heavy = HeavyGate(HEAVY_JOBS, HEAVY_WAIT_S)
 limiter = RateLimiter()
 day_limiter = RateLimiter(window_s=86400.0)

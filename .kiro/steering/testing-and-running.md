@@ -8,6 +8,17 @@ docker compose run --rm backend pytest -q       # backend tests
 cd frontend && npm run typecheck && npm test    # frontend checks
 ```
 
+## Production stack (spec 09)
+`docker-compose.prod.yml` runs Caddy, the frontend and the backend from the `prod` image stages. Test it locally over
+plain HTTP on :8080, with t3.small-like memory limits, before deploying:
+```bash
+docker compose -f docker-compose.prod.yml -f deploy/compose.small-test.yml --env-file deploy/test.env up -d --build
+docker run --rm --network printready-prod_default --ipc=host -v "$PWD/frontend:/app" -w /app \
+  -e BASE_URL=http://caddy mcr.microsoft.com/playwright:v1.65.1-noble npx playwright test
+```
+Deploy with `deploy/deploy.sh <server IP> <ssh key>` (steps in `deploy/README.md`). Server settings live in
+`.env.production` (git-ignored), never in the repo.
+
 ## Never change source files from inside a container
 In the compose services, `/srv/app`, `/srv/tests`, `/srv/samples` and `/app` are the real project folders on the
 host. Deleting or editing there deletes or edits the project. Experiments that change code (mutation checks,

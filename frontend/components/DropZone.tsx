@@ -6,8 +6,10 @@ import type { Sample } from "@/lib/types";
 
 const ACCEPT = ".stl,.3mf,.obj,.step,.stp";
 
-export function DropZone({ samples, busy, progress, error, onFile, onSample }: {
+export function DropZone({ samples, maxMb, busy, progress, error, onFile, onSample }: {
   samples: Sample[];
+  /** The server's upload limit; null until known */
+  maxMb: number | null;
   busy: string | null;
   progress: number | null;
   error: string | null;
@@ -27,7 +29,7 @@ export function DropZone({ samples, busy, progress, error, onFile, onSample }: {
          onDragLeave={() => setOver(false)} onDrop={drop}>
       <h2>Will it print?</h2>
       <p>Drop a 3D model here to find out what could go wrong, how to print it, and how long it takes.</p>
-      <p className="muted">STL, 3MF, OBJ or STEP, up to 100 MB.</p>
+      <p className="muted">STL, 3MF, OBJ or STEP{maxMb ? `, up to ${maxMb} MB` : ""}.</p>
       <input ref={input} type="file" accept={ACCEPT} hidden aria-hidden="true" tabIndex={-1}
              onChange={(e) => { const f = e.target.files?.[0]; if (f) onFile(f); e.target.value = ""; }} />
       <button type="button" className="primary big" onClick={() => input.current?.click()} disabled={!!busy}>

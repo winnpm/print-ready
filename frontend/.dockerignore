@@ -3,3 +3,7 @@ node_modules
 *.tsbuildinfo
 Dockerfile
 .dockerignore
+e2e/results
+e2e/screens
+test-results
+playwright-report

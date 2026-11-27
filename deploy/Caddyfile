@@ -1,0 +1,35 @@
+# The one public address. Caddy gets and renews the HTTPS certificate by itself.
+# SITE_ADDRESS: e.g. 3-91-12-34.sslip.io (HTTPS), or :80 for a plain-HTTP local test.
+{$SITE_ADDRESS} {
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "same-origin"
+		-Server
+	}
+
+	# The API goes straight to the backend: uploads, the assistant's stream and long slices meet one proxy only.
+	handle /api/* {
+		request_body {
+			# A backstop; the app answers in plain words at its own, lower limit.
+			max_size {$PROXY_MAX_BODY:200MB}
+		}
+		reverse_proxy backend:8000 {
+			flush_interval -1
+			transport http {
+				response_header_timeout 330s
+			}
+		}
+	}
+
+	handle {
+		encode zstd gzip
+		reverse_proxy frontend:3000
+	}
+
+	log {
+		output stdout
+		format console
+	}
+}

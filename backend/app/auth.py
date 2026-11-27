@@ -43,5 +43,6 @@ def client_address(request: Request) -> str:
     if TRUST_PROXY:
         forwarded = request.headers.get("x-forwarded-for", "")
         if forwarded:
-            return forwarded.split(",")[0].strip()
+            # The last entry is the one our proxy wrote; earlier ones come from the client and can be made up.
+            return forwarded.split(",")[-1].strip()
     return request.client.host if request.client else "unknown"

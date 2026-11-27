@@ -6,6 +6,8 @@ const backend = (process.env.BACKEND_INTERNAL_URL ?? "http://localhost:8000").re
 
 const config: NextConfig = {
   reactStrictMode: true,
+  output: "standalone", // a small self-contained server for the production image
+  poweredByHeader: false,
   async rewrites() {
     return [{ source: "/api/:path*", destination: `${backend}/api/:path*` }];
   },

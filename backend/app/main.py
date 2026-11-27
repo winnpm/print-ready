@@ -2,10 +2,13 @@
 from __future__ import annotations
 
 import logging
+import asyncio
+import shutil
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -22,10 +25,24 @@ settings = services.SETTINGS
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-    removed = services.remove_idle_workspaces()
-    if removed:
-        log.info("removed %d idle workspaces", removed)
+    task = asyncio.create_task(_clean_daily())
     yield
+    task.cancel()
+
+
+CLEAN_EVERY_S = 24 * 3600
+
+
+async def _clean_daily() -> None:
+    """Remove idle workspaces at start-up and then once a day."""
+    while True:
+        try:
+            removed = await run_in_threadpool(services.remove_idle_workspaces)
+            if removed:
+                log.info("removed %d idle workspaces", removed)
+        except Exception:  # never let the cleaner stop the app
+            log.exception("idle workspace clean-up failed")
+        await asyncio.sleep(CLEAN_EVERY_S)
 
 
 app = FastAPI(title="PrintReady", version="0.1.0", lifespan=lifespan)
@@ -84,4 +101,6 @@ def _invalid(_: Request, exc: RequestValidationError) -> JSONResponse:
 
 @app.get("/api/health")
 def health() -> dict[str, object]:
-    return {"ok": True, "assistant": bool(settings.anthropic_api_key)}
+    from .planning.slicer import SLICER
+    return {"ok": True, "assistant": bool(settings.anthropic_api_key), "slicer": shutil.which(SLICER) is not None,
+            "max_upload_mb": round(settings.max_upload_bytes / 1_048_576)}

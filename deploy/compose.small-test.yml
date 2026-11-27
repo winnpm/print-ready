@@ -1,0 +1,11 @@
+# Local test only: roughly the memory a t3.small (2 GiB) leaves each service, with swap behind it.
+#   docker compose -f docker-compose.prod.yml -f deploy/compose.small-test.yml --env-file deploy/test.env up -d
+services:
+  backend:
+    mem_limit: 1600m
+    memswap_limit: 5g
+    cpus: 2
+  frontend:
+    mem_limit: 300m
+  caddy:
+    mem_limit: 100m
