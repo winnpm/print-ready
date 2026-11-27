@@ -90,5 +90,23 @@ test("upload, intake, risks, orientation, slice, preview, download", async ({ pa
   await page.getByRole("button", { name: "Undo: the material saver" }).click();
   await expect(page.getByLabel("Walls", { exact: true })).toHaveValue("4");
 
+
+  // The cut tool: cut the too-big sample in half so it fits, then undo.
+  await page.getByRole("button", { name: "+ New part" }).click();
+  await page.getByRole("button", { name: "Too big" }).click();
+  await page.getByRole("button", { name: "Skip for now" }).click();
+  await expect(page.getByRole("button", { name: /Too big for the printer/ })).toBeVisible();
+  await page.getByRole("button", { name: "✂ Cut" }).click();
+  await page.getByLabel("Across the width").check();
+  await expect(page.getByText(/150.0 mm from the left, 150.0 mm from the right/)).toBeVisible();
+  await shot(page, "09-cut-plane");
+  await page.getByRole("button", { name: "Keep the left" }).click();
+  await expect(page.getByRole("button", { name: /Too big for the printer/ })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Undo: cutting off the right" })).toBeVisible();
+  await expect(page.getByText(/75.0 mm from the left, 75.0 mm from the right/)).toBeVisible(); // re-centred
+  await shot(page, "10-cut-done");
+  await page.getByRole("button", { name: "Undo: cutting off the right" }).click();
+  await expect(page.getByRole("button", { name: /Too big for the printer/ })).toBeVisible();
+
   expect(problems, problems.join("\n")).toEqual([]);
 });

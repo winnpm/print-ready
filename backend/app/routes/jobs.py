@@ -1,7 +1,7 @@
 """Jobs: upload, read, change, plan, download. Each route only parses, calls a service and shapes the reply."""
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, File, UploadFile
 from fastapi.concurrency import run_in_threadpool
@@ -96,6 +96,22 @@ def scale(job_id: str, body: ScaleBody, ws: Workspace = Depends(workspace)) -> J
 @router.post("/{job_id}/undo")
 def undo(job_id: str, body: Versioned, ws: Workspace = Depends(workspace)) -> Job:
     return services.undo(ws, job_id, body.version)
+
+
+class CutBody(Versioned):
+    axis: Literal["x", "y", "z"]
+    position_mm: float
+    keep: Literal["lower", "upper", "both"]
+
+
+@router.get("/{job_id}/cut")
+def cut_range(job_id: str, ws: Workspace = Depends(workspace)) -> dict[str, list[float]]:
+    return services.cut_range(ws, job_id)
+
+
+@router.post("/{job_id}/cut")
+def cut(job_id: str, body: CutBody, ws: Workspace = Depends(workspace)) -> Job:
+    return services.cut_part(ws, job_id, body.axis, body.position_mm, body.keep, body.version)
 
 
 @router.post("/{job_id}/saver")

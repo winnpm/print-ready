@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { EstimateCard } from "@/components/cards/EstimateCard";
 import { ChatPanel } from "@/components/chat/ChatPanel";
+import { CutPanel, type CutPlane } from "@/components/CutPanel";
 import { OrientationCard } from "@/components/cards/OrientationCard";
 import { SaverCard } from "@/components/cards/SaverCard";
 import { RisksCard } from "@/components/cards/RisksCard";
@@ -48,6 +49,8 @@ export default function Workspace() {
   const [intake, setIntake] = useState(false);
   const [fit, setFit] = useState(0);
   const [gcodeHref, setGcodeHref] = useState<string | null>(null);
+  const [cutOpen, setCutOpen] = useState(false);
+  const [cutPlane, setCutPlane] = useState<CutPlane | null>(null);
 
   /** Run a step that talks to the server, showing what it is doing and any error in plain words. */
   const run = useCallback(async (label: string, step: () => Promise<void>) => {
@@ -143,6 +146,7 @@ export default function Workspace() {
   // ------------------------------------------------------------- actions ---
   const show = (j: Job) => {
     setJob(j);
+    setCutOpen(false);
     setSelected(null);
     setMode("solid");
     setOrient(null);
@@ -275,6 +279,9 @@ export default function Workspace() {
                   ))}
                 </div>
                 <button type="button" onClick={() => setFit((n) => n + 1)}>Fit to view</button>
+                <button type="button" aria-pressed={cutOpen} onClick={() => { setCutOpen(!cutOpen); setMode("solid"); }}>
+                  ✂ Cut
+                </button>
                 <button type="button" onClick={undoLast} disabled={!job.undo_label || !!busy}
                         title={job.undo_label ? `Undo: ${job.undo_label} (Ctrl+Z)` : "Nothing to undo"}
                         aria-label={job.undo_label ? `Undo: ${job.undo_label}` : "Undo (nothing to undo)"}>
@@ -283,7 +290,16 @@ export default function Workspace() {
               </div>
               <Viewer mesh={mesh?.key === meshKey ? mesh.data : null} rotation={job.settings.rotation} bed={bed}
                       risks={risks} selectedRisk={selectedRisk} mode={mode} toolpath={toolpath?.data ?? null}
-                      layer={layer} hiddenKinds={hidden} fitSignal={fit} label={label} />
+                      layer={layer} hiddenKinds={hidden} fitSignal={fit} label={label}
+                      cutPlane={cutOpen && mode !== "preview" ? cutPlane : null} />
+              {cutOpen && (
+                <CutPanel job={job} busy={!!busy} onPlane={setCutPlane} onClose={() => setCutOpen(false)}
+                          onCut={(plane, keep) => run("Cutting the part and checking again…", async () => {
+                            applyJob(await api.cutPart(job, plane.axis, plane.position, keep));
+                            setSelected(null);
+                            setFit((n) => n + 1);
+                          })} />
+              )}
               {mode === "preview" && toolpath && (
                 <div className="preview-controls">
                   <LayerSlider toolpath={toolpath.data} layer={layer} onLayer={setLayer} />

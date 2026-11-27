@@ -37,6 +37,7 @@ export interface ViewerProps {
   hiddenKinds: ReadonlySet<number>;
   fitSignal: number;
   label: string;
+  cutPlane?: { axis: "x" | "y" | "z"; position: number } | null;
 }
 
 export default function Viewer(props: ViewerProps) {
@@ -57,7 +58,8 @@ export default function Viewer(props: ViewerProps) {
   );
 }
 
-function Scene({ mesh, rotation, bed, risks, selectedRisk, mode, toolpath, layer, hiddenKinds, fitSignal }: ViewerProps) {
+function Scene({ mesh, rotation, bed, risks, selectedRisk, mode, toolpath, layer, hiddenKinds, fitSignal,
+                 cutPlane }: ViewerProps) {
   const rotKey = JSON.stringify(rotation);
   const geometry = useMemo(() => {
     if (!mesh) return null;
@@ -87,6 +89,7 @@ function Scene({ mesh, rotation, bed, risks, selectedRisk, mode, toolpath, layer
       {mode === "preview" && toolpath && (
         <ToolpathView toolpath={toolpath} bed={bed} layer={layer} hidden={hiddenKinds} />
       )}
+      {cutPlane && geometry && <CutPlaneView plane={cutPlane} geometry={geometry} />}
       <Fit sphere={sphere} signal={`${fitSignal}:${mesh?.faces ?? 0}:${rotKey}`} />
       <Focus risk={selectedRisk} geometry={geometry} faces={mesh?.faces ?? 0} />
     </>
@@ -239,6 +242,30 @@ function ToolpathView({ toolpath, bed, layer, hidden }: {
     <lineSegments geometry={geometry} frustumCulled={false}>
       <lineBasicMaterial vertexColors />
     </lineSegments>
+  );
+}
+
+// ------------------------------------------------------------- cut plane ---
+
+function CutPlaneView({ plane, geometry }: { plane: { axis: "x" | "y" | "z"; position: number };
+                                            geometry: THREE.BufferGeometry }) {
+  const invalidate = useThree((s) => s.invalidate);
+  if (!geometry.boundingBox) geometry.computeBoundingBox();
+  const box = geometry.boundingBox!;
+  const size = box.getSize(new THREE.Vector3()).multiplyScalar(1.25).addScalar(4);
+  const centre = box.getCenter(new THREE.Vector3());
+  const a = plane.axis;
+  const pos: [number, number, number] = [centre.x, centre.y, centre.z];
+  pos[a === "x" ? 0 : a === "y" ? 1 : 2] = plane.position;
+  // A plane geometry faces +Z; turn it to face the cut axis.
+  const rot: [number, number, number] = a === "x" ? [0, Math.PI / 2, 0] : a === "y" ? [Math.PI / 2, 0, 0] : [0, 0, 0];
+  const dims: [number, number] = a === "x" ? [size.z, size.y] : a === "y" ? [size.x, size.z] : [size.x, size.y];
+  useEffect(() => { invalidate(); }, [plane.axis, plane.position, invalidate]);
+  return (
+    <mesh position={pos} rotation={rot} renderOrder={2}>
+      <planeGeometry args={dims} />
+      <meshBasicMaterial color="#e03131" transparent opacity={0.28} side={THREE.DoubleSide} depthWrite={false} />
+    </mesh>
   );
 }
 

@@ -13,7 +13,10 @@ from pydantic import ValidationError
 from . import profiles as prof
 from .config import load_settings
 from .db import Database, Workspace
-from .geometry import GeometryError, guess_units, load_model, measure, repair, scaled
+from .geometry import GeometryError, guess_units, load_model, measure, placed, repair, scaled
+from .geometry.cut import cut as cut_mesh
+from .geometry.cut import plane_range
+from .planning.orient import rotation_to_down
 from .jobs import Job, SaverChange, Savings, UndoEntry
 from .planning import saver as saver_rules
 from .limits import (JOBS_PER_WORKSPACE, SLICES_PER_WORKSPACE_HOUR, UPLOADS_PER_WORKSPACE_HOUR,
@@ -23,6 +26,7 @@ from .planning.recommend import recommend as run_recommend
 from .planning.settings import print_setup, settings_hash
 from .planning.slicer import GCODE_NAME, slice_part
 from .profiles import BadProfile, UnknownProfile
+from .risks import CheckContext, PrintSetup
 from .risks import analyze as run_analyze
 from .schemas import (MaterialProfile, OrientationCandidate, PartContext, PrinterProfile, PrintSettings,
                       RiskReport)
@@ -459,6 +463,55 @@ def slice_job(ws: Workspace, job_id: str) -> Job:
         store.finish(job_id)
     _index(job)
     return job
+
+
+# =================================================================== cut ===
+
+SIDE_WORDS = {"x": ("left", "right"), "y": ("front", "back"), "z": ("bottom", "top")}
+FLAT_BASE_GAIN = 1.2   # turn a piece onto its cut face when that face is this much bigger than its current base
+
+
+def _base_area(mesh: Any, rotation: Any, layer_mm: float) -> float:
+    return float(CheckContext(placed(mesh, rotation), PrintSetup(layer_mm=layer_mm)).footprint.area)
+
+
+def cut_part(ws: Workspace, job_id: str, axis: str, position_mm: float, keep: str, version: int) -> Job:
+    """Cut the part with a plane in print position and keep one side ('lower' or 'upper')."""
+    job = _versioned(ws, job_id, version)
+    if keep == "both":
+        raise BadRequest("Keeping both pieces needs several parts on one plate, which comes next. Keep one side for now.")
+    if keep not in ("lower", "upper"):
+        raise BadRequest("Keep the lower or the upper side.")
+    mesh = store.mesh(job)
+    try:
+        pieces = cut_mesh(mesh, job.settings.rotation, axis, position_mm)
+    except GeometryError as exc:
+        raise BadRequest(str(exc)) from exc
+    piece = pieces.lower if keep == "lower" else pieces.upper
+    side = SIDE_WORDS[axis][0 if keep == "lower" else 1]
+    # The cut face points away from the kept piece. Stand the piece on it if that gives a bigger, flat base.
+    outward = pieces.normal if keep == "lower" else -pieces.normal
+    rotation = job.settings.rotation
+    if pieces.cut_area_mm2 > FLAT_BASE_GAIN * _base_area(piece, rotation, job.settings.layer_mm):
+        rotation = tuple(tuple(float(v) for v in row) for row in rotation_to_down(outward))
+    before = _setup(job)
+    _remember(job, before, f"cutting off the {SIDE_WORDS[axis][1 if keep == 'lower' else 0]}", meshes=("p0",))
+    store.write_mesh(job, piece)
+    job.settings = job.settings.model_copy(update={"rotation": rotation})
+    stored = store.mesh(job)
+    job.stats = measure(stored)  # the units guess stays: a cut does not change what units the file is in
+    job.results.orientations = None
+    _rehash(ws, job)
+    job.results.risks = _scan(ws, job)
+    job = _save(ws, job)
+    log.info("cut job %s on %s at %.1f, kept the %s", job_id, axis, position_mm, side)
+    return job
+
+
+def cut_range(ws: Workspace, job_id: str) -> dict[str, list[float]]:
+    job = _owned(ws, job_id)
+    mesh = store.mesh(job)
+    return {a: [round(v, 2) for v in plane_range(mesh, job.settings.rotation, a)] for a in ("x", "y", "z")}
 
 
 # ======================================================== material saver ===

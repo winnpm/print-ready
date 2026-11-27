@@ -15,10 +15,13 @@
       Applying reuses the proposal's slice, so no second slice is needed. _Requirements: B_
 
 ## C. Cut tool
-- [ ] C1. `geometry/cut.py` with manifold3d, plane from print position to model frame. _Requirements: C1, C2_
-- [ ] C2. Service: keep one side or both; undo; API. _Requirements: C3-C5_
-- [ ] C3. Viewer: plane, position slider, buttons. _Requirements: C1, C6_
-- [ ] C4. Tests (incl. the property test). _Requirements: C_
+- [x] C1. `geometry/cut.py` with manifold3d, plane from print position to model frame. _Requirements: C1, C2_
+- [x] C2. Service: keep one side or both; undo; API. _Requirements: C3-C5_
+- [x] C3. Viewer: plane, position slider, buttons. _Requirements: C1, C6_
+- [x] C4. Tests: 11 example tests and a property test (any rotation, axis and position: both pieces closed,
+      volumes add up, the lower piece reaches the plane). The property test found that re-processing Manifold's
+      output could open holes when the plane passes through vertices; the output is now kept as it is.
+      Keep both waits for D. _Requirements: C_
 
 ## D. Several parts on one plate
 - [ ] D1. `Part` model, storage, migration of single-part jobs. _Requirements: D1, D2_

@@ -136,6 +136,9 @@ export const updateSettings = (job: Job, changes: Partial<PrintSettings>) =>
   versioned(job, `/api/jobs/${job.job_id}/settings`, "PATCH", { changes });
 export const updateContext = (job: Job, context: PartContext) =>
   versioned(job, `/api/jobs/${job.job_id}/context`, "PATCH", { context });
+export const cutRange = (id: string) => json<Record<"x" | "y" | "z", [number, number]>>(`/api/jobs/${id}/cut`);
+export const cutPart = (job: Job, axis: string, position_mm: number, keep: "lower" | "upper" | "both") =>
+  versioned(job, `/api/jobs/${job.job_id}/cut`, "POST", { axis, position_mm, keep });
 export const undoChange = (job: Job) => json<Job>(`/api/jobs/${job.job_id}/undo`, { method: "POST", json: { version: job.version } });
 export const scaleJob = (job: Job, factor: number) =>
   versioned(job, `/api/jobs/${job.job_id}/scale`, "POST", { factor });
