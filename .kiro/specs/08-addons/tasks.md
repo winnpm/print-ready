@@ -1,0 +1,25 @@
+# Tasks: Add-ons (undo, material saver, cut tool, plates)
+
+## A. Undo
+- [ ] A1. `UndoEntry`, the stack on the job, mesh backups, `services.undo`. _Requirements: A1-A4_
+- [ ] A2. Every changing service pushes an entry with a label. _Requirements: A1, A2_
+- [ ] A3. `POST /undo`, assistant tool `undo_last_change`, Undo button with the label. _Requirements: A3, A5_
+- [ ] A4. Tests (incl. the property test). _Requirements: A_
+
+## B. Material saver
+- [ ] B1. `planning/saver.py`: candidate rules, drop rules that add a risk. _Requirements: B1-B3_
+- [ ] B2. Slice both, report savings, `apply`; API, assistant tool, card. _Requirements: B4-B6_
+- [ ] B3. Tests. _Requirements: B_
+
+## C. Cut tool
+- [ ] C1. `geometry/cut.py` with manifold3d, plane from print position to model frame. _Requirements: C1, C2_
+- [ ] C2. Service: keep one side or both; undo; API. _Requirements: C3-C5_
+- [ ] C3. Viewer: plane, position slider, buttons. _Requirements: C1, C6_
+- [ ] C4. Tests (incl. the property test). _Requirements: C_
+
+## D. Several parts on one plate
+- [ ] D1. `Part` model, storage, migration of single-part jobs. _Requirements: D1, D2_
+- [ ] D2. Arrange, plate checks, per-part risks and orientations. _Requirements: D3-D6_
+- [ ] D3. Slicing the plate with per-part time and plastic. _Requirements: D7_
+- [ ] D4. API, assistant tools, parts strip, Move parts, copies. _Requirements: D2, D4, D8_
+- [ ] D5. Tests and the smoke test update.
