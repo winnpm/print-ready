@@ -12,7 +12,11 @@
 | `frontend/lib/chat.ts` | SSE client (POST with fetch and a stream reader) |
 
 ## Model and client
-- Model `claude-sonnet-5-5` by default (`CLAUDE_MODEL`), the faster, cheaper current tier; `max_tokens` 1,500.
+- Model `claude-haiku-5-5` by default (`CLAUDE_MODEL`): the cheapest current tier, about 20 times cheaper than
+  `claude-sonnet-5-5`, which can be set instead if answers are not good enough. `max_tokens` 800.
+- `cache_control: {"type": "ephemeral"}` on every call, so the unchanging system prompt and tools are cached.
+- Rough cost per message (3 rounds, about 15k input and 1k output tokens): Haiku 5.5 well under 1 cent; Sonnet 5.5
+  about 4 cents. At the default daily cap of 150 messages, Sonnet's worst case is about 6 USD a day.
 - The Anthropic client is created once from `ANTHROPIC_API_KEY`. `runner.py` takes the client as a parameter, so
   tests pass a fake client with scripted replies and no network.
 - Streaming: `client.messages.stream(...)`; text deltas are forwarded as they arrive; the final message gives the
@@ -51,9 +55,10 @@ error results, and catches anything else as "this step failed unexpectedly" (log
 raises. Versions: tools read the newest version and save on it, so a card edit during the turn is not lost.
 
 ## Limits
-`ASSISTANT_PER_HOUR` (30, per workspace), `ASSISTANT_PER_DAY` (1,000, whole server), `ASSISTANT_MAX_ROUNDS` (8),
-`ASSISTANT_MAX_TOKENS` (1,500), `ASSISTANT_HISTORY` (20). The daily counter uses the same sliding-window limiter
-with a 24-hour window.
+`ASSISTANT_PER_HOUR` (10, per workspace), `ASSISTANT_PER_WORKSPACE_DAY` (20), `ASSISTANT_PER_DAY` (150, whole
+server), `ASSISTANT_MAX_ROUNDS` (5), `ASSISTANT_MAX_TOKENS` (800), `ASSISTANT_HISTORY` (10). The daily counters use
+the same sliding-window limiter with a 24-hour window. When the model still asks for tools after the last round,
+one more call is made with `tool_choice: none`, so the reply ends with a summary instead of stopping mid-way.
 
 ## Errors
 | Cause | Message |
@@ -69,7 +74,7 @@ Errors during streaming arrive as an SSE `error` event; the text already shown a
 - Tests: a turn that calls `update_settings` changes the job and emits `tool_start`, `tool_done`, `text`, `done`
   with `changed: true`; invalid tool input becomes an error result and the loop continues; the round limit stops a
   model that keeps calling tools; `scale_model` without `user_confirmed` is refused; history is saved, trimmed to
-  20 for the model, and cleared; no key gives 503; each Anthropic error gives its message and keeps history;
+  10 for the model, and cleared; no key gives 503; each Anthropic error gives its message and keeps history;
   a second turn while one runs gives 409; per-workspace and daily limits give 429; another workspace's part gives
   404; the API key never appears in any response or saved file.
 - Property test: `run_tool` returns (never raises) for random JSON inputs to every tool.

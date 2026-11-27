@@ -13,7 +13,7 @@ from fastapi.responses import JSONResponse
 from . import services
 from .geometry import GeometryError, TooLarge
 from .limits import TooMany
-from .routes import jobs, workspace
+from .routes import chat, jobs, workspace
 from .store import Conflict, NotFound
 
 log = logging.getLogger(__name__)
@@ -38,6 +38,7 @@ app.add_middleware(
 )
 app.include_router(workspace.router)
 app.include_router(jobs.router)
+app.include_router(chat.router)
 
 
 def _error(status: int, detail: str) -> JSONResponse:

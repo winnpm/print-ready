@@ -22,6 +22,6 @@ def load_settings() -> Settings:
         max_upload_bytes=int(float(os.environ.get("MAX_UPLOAD_MB", "100")) * 1024 * 1024),
         cors_origins=[o.strip() for o in os.environ.get("CORS_ORIGINS", "http://localhost:3000").split(",") if o.strip()],
         anthropic_api_key=os.environ.get("ANTHROPIC_API_KEY", "").strip(),
-        claude_model=os.environ.get("CLAUDE_MODEL", "claude-sonnet-4-5"),
+        claude_model=os.environ.get("CLAUDE_MODEL", "claude-haiku-5-5"),
         samples_dir=Path(os.environ.get("SAMPLES_DIR", "/srv/samples")),
     )

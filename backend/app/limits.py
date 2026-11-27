@@ -16,6 +16,15 @@ UPLOADS_PER_WORKSPACE_HOUR = int(_env("LIMIT_UPLOADS_PER_HOUR", 60))
 SLICES_PER_WORKSPACE_HOUR = int(_env("LIMIT_SLICES_PER_HOUR", 60))
 JOBS_PER_WORKSPACE = int(_env("LIMIT_JOBS_PER_WORKSPACE", 30))
 WORKSPACE_IDLE_DAYS = _env("WORKSPACE_IDLE_DAYS", 30)
+
+# The assistant runs on a small Claude budget: sized for judges trying it, not open public use.
+ASSISTANT_PER_HOUR = int(_env("ASSISTANT_PER_HOUR", 10))
+ASSISTANT_PER_WORKSPACE_DAY = int(_env("ASSISTANT_PER_WORKSPACE_DAY", 20))
+ASSISTANT_PER_DAY = int(_env("ASSISTANT_PER_DAY", 150))
+ASSISTANT_MAX_ROUNDS = int(_env("ASSISTANT_MAX_ROUNDS", 5))
+ASSISTANT_MAX_TOKENS = int(_env("ASSISTANT_MAX_TOKENS", 800))
+ASSISTANT_HISTORY = int(_env("ASSISTANT_HISTORY", 10))
+ASSISTANT_MAX_CHARS = 2000
 TRUST_PROXY = os.environ.get("TRUST_PROXY", "0") == "1"
 
 
@@ -47,3 +56,4 @@ class RateLimiter:
 
 
 limiter = RateLimiter()
+day_limiter = RateLimiter(window_s=86400.0)

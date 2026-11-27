@@ -53,10 +53,16 @@ app can do, and it quotes only numbers the app measured.
 3. Only one turn SHALL run per part at a time; a second message while one runs SHALL answer 409.
 
 ### Requirement 5: Cost limits for a public demo
-1. Messages SHALL be limited per workspace (default 30 per hour) and in total per server per day (default 1,000).
-2. A turn SHALL make at most 8 rounds of tool calls, and a reply at most 1,500 output tokens.
-3. Only the last 20 messages SHALL be sent to the model; older ones stay visible but are not sent.
-4. All limits SHALL be set from the environment.
+The demo runs on a small Claude budget, sized for judges trying it, not for open public use.
+1. Messages SHALL be limited per workspace (default 10 per hour and 20 per day) and in total per server per day
+   (default 150).
+2. A turn SHALL make at most 5 rounds of tool calls, and a reply at most 800 output tokens.
+3. Only the last 10 messages SHALL be sent to the model; older ones stay visible but are not sent.
+4. The system prompt and tool definitions SHALL be sent with prompt caching.
+5. All limits and the model SHALL be set from the environment.
+
+### Out of scope
+- Photo attachments (the old course app had them). No UI is built for them, so nothing is shown.
 
 ### Requirement 6: Stay on topic and safe
 1. The assistant SHALL be instructed to help only with printing this part, to answer in plain language for a
