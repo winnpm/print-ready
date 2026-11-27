@@ -19,6 +19,13 @@ class Results(BaseModel):
     toolpath_hash: str = ""
 
 
+class UndoEntry(BaseModel):
+    n: int = Field(description="Sequence number; mesh backups live in undo/<n>/")
+    label: str = Field(description="What the change did, e.g. 'infill 40%'")
+    state: dict = Field(description="The job's setup fields before the change")
+    meshes: list[str] = Field(default_factory=list, description="Parts whose mesh was backed up before the change")
+
+
 class Readiness(BaseModel):
     model_ok: bool
     risks_checked: bool
@@ -50,6 +57,13 @@ class Job(BaseModel):
     settings_reviewed: bool = False
     material_chosen: bool = Field(False, description="The user picked the material; the recommender keeps it")
     results: Results = Field(default_factory=Results)
+    undo: list[UndoEntry] = Field(default_factory=list, description="Newest last")
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def undo_label(self) -> str | None:
+        """What the next undo takes back, or None when there is nothing to undo."""
+        return self.undo[-1].label if self.undo else None
 
     @computed_field  # type: ignore[prop-decorator]
     @property

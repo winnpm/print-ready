@@ -1,10 +1,11 @@
 # Tasks: Add-ons (undo, material saver, cut tool, plates)
 
 ## A. Undo
-- [ ] A1. `UndoEntry`, the stack on the job, mesh backups, `services.undo`. _Requirements: A1-A4_
-- [ ] A2. Every changing service pushes an entry with a label. _Requirements: A1, A2_
-- [ ] A3. `POST /undo`, assistant tool `undo_last_change`, Undo button with the label. _Requirements: A3, A5_
-- [ ] A4. Tests (incl. the property test). _Requirements: A_
+- [x] A1. `UndoEntry`, the stack on the job, mesh backups, `services.undo`. _Requirements: A1-A4_
+- [x] A2. Every changing service pushes an entry with a label. _Requirements: A1, A2_
+- [x] A3. `POST /undo`, assistant tool `undo_last_change`, Undo button with the label. _Requirements: A3, A5_
+- [x] A4. Tests: 8 example tests and a property test (any sequence of changes, undone, gives back the start);
+      the smoke test undoes with the button and with Ctrl+Z. _Requirements: A_
 
 ## B. Material saver
 - [ ] B1. `planning/saver.py`: candidate rules, drop rules that add a risk. _Requirements: B1-B3_

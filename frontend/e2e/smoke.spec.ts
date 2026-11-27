@@ -28,8 +28,8 @@ test("upload, intake, risks, orientation, slice, preview, download", async ({ pa
   await expect(page.getByText("Recommended, with reasons")).toBeVisible();
   await expect(page.getByLabel("Infill", { exact: true })).toHaveValue("40");
 
-  // The overhang risk, selected and explained.
-  const overhang = page.getByRole("button", { name: /Overhang needs support/ }).first();
+  // The overhang risk, selected and explained. The recommended supports now hold it up, so it is a note.
+  const overhang = page.getByRole("button", { name: /Overhang held up by supports/ }).first();
   await expect(overhang).toBeVisible();
   await overhang.click();
   await expect(page.getByText(/What to do:/).first()).toBeVisible();
@@ -41,7 +41,7 @@ test("upload, intake, risks, orientation, slice, preview, download", async ({ pa
   await page.getByRole("button", { name: "Find the best way up" }).click();
   await expect(page.getByText(/Needs no support/).first()).toBeVisible();
   await page.getByRole("button", { name: "Use this way up" }).first().click();
-  await expect(page.getByRole("button", { name: /Overhang needs support/ })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /Overhang/ })).toHaveCount(0);
   await expect(page.getByText(/The reasons below are out of date/)).toBeVisible();
   await shot(page, "04-turned");
 
@@ -68,9 +68,17 @@ test("upload, intake, risks, orientation, slice, preview, download", async ({ pa
 
   // The part is in the list, and a changed setting marks the estimate out of date.
   await expect(page.getByRole("navigation", { name: "My parts" }).getByText("02 overhang wedge")).toBeVisible();
-  await page.getByLabel("Walls").selectOption("5");
+  await page.getByLabel("Walls", { exact: true }).selectOption("5");
   await expect(page.getByText(/These numbers are out of date/)).toBeVisible();
   await shot(page, "07-stale-estimate");
+
+  // Undo takes the change back, and the estimate is current again.
+  await page.getByRole("button", { name: "Undo: walls 5" }).click();
+  await expect(page.getByLabel("Walls", { exact: true })).toHaveValue("4");
+  await expect(page.getByText(/These numbers are out of date/)).toHaveCount(0);
+  await page.locator("body").click({ position: { x: 5, y: 5 } });
+  await page.keyboard.press("Control+z"); // the turn before that, from the keyboard
+  await expect(page.getByRole("button", { name: /^Undo: recommended settings|^Undo: what the part is for/ })).toBeVisible();
 
   expect(problems, problems.join("\n")).toEqual([]);
 });

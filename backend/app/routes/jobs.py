@@ -93,6 +93,11 @@ def scale(job_id: str, body: ScaleBody, ws: Workspace = Depends(workspace)) -> J
     return services.scale(ws, job_id, body.factor, body.version)
 
 
+@router.post("/{job_id}/undo")
+def undo(job_id: str, body: Versioned, ws: Workspace = Depends(workspace)) -> Job:
+    return services.undo(ws, job_id, body.version)
+
+
 @router.post("/{job_id}/analyze")
 def analyze(job_id: str, ws: Workspace = Depends(workspace)) -> Job:
     return services.analyze(ws, job_id)

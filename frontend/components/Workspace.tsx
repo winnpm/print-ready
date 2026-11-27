@@ -86,6 +86,28 @@ export default function Workspace() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  const undoLast = useCallback(() => {
+    if (!job?.undo_label || busy) return;
+    const label = job.undo_label;
+    void run(`Undoing ${label}…`, async () => {
+      applyJob(await api.undoChange(job));
+      setFit((n) => n + 1);
+    });
+  }, [job, busy, run, applyJob]);
+
+  // Ctrl/Cmd+Z undoes, except while typing in a text box.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const typing = e.target instanceof HTMLElement && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName);
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "z" && !typing) {
+        e.preventDefault();
+        undoLast();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [undoLast]);
+
   // The viewer mesh: load again only when the part or its geometry changes (for example after scaling).
   const meshKey = job ? `${job.job_id}:${job.model_key}` : null;
   useEffect(() => {
@@ -252,6 +274,11 @@ export default function Workspace() {
                   ))}
                 </div>
                 <button type="button" onClick={() => setFit((n) => n + 1)}>Fit to view</button>
+                <button type="button" onClick={undoLast} disabled={!job.undo_label || !!busy}
+                        title={job.undo_label ? `Undo: ${job.undo_label} (Ctrl+Z)` : "Nothing to undo"}
+                        aria-label={job.undo_label ? `Undo: ${job.undo_label}` : "Undo (nothing to undo)"}>
+                  ↶ Undo{job.undo_label ? `: ${job.undo_label.length > 28 ? `${job.undo_label.slice(0, 27)}…` : job.undo_label}` : ""}
+                </button>
               </div>
               <Viewer mesh={mesh?.key === meshKey ? mesh.data : null} rotation={job.settings.rotation} bed={bed}
                       risks={risks} selectedRisk={selectedRisk} mode={mode} toolpath={toolpath?.data ?? null}

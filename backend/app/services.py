@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 import re
+import shutil
 from pathlib import PurePath
 from typing import Any
 
@@ -13,7 +14,7 @@ from . import profiles as prof
 from .config import load_settings
 from .db import Database, Workspace
 from .geometry import GeometryError, guess_units, load_model, measure, repair, scaled
-from .jobs import Job
+from .jobs import Job, UndoEntry
 from .limits import (JOBS_PER_WORKSPACE, SLICES_PER_WORKSPACE_HOUR, UPLOADS_PER_WORKSPACE_HOUR,
                      WORKSPACE_IDLE_DAYS, WORKSPACES_PER_ADDRESS_HOUR, limiter)
 from .planning.orient import find_orientations
@@ -24,7 +25,7 @@ from .profiles import BadProfile, UnknownProfile
 from .risks import analyze as run_analyze
 from .schemas import (MaterialProfile, OrientationCandidate, PartContext, PrinterProfile, PrintSettings,
                       RiskReport)
-from .store import GCODE, TOOLPATH, VIEW, Conflict, NotFound, Store
+from .store import COMPUTED, GCODE, MESH, TOOLPATH, UNDO_DIR, VIEW, Conflict, NotFound, Store
 
 log = logging.getLogger(__name__)
 SETTINGS = load_settings()
@@ -243,6 +244,69 @@ def rename(ws: Workspace, job_id: str, name: str, version: int) -> Job:
     return _save(ws, job)
 
 
+# ================================================================== undo ===
+
+UNDO_LIMIT = 20
+UNDO_FIELDS = {"settings", "context", "settings_reviewed", "material_chosen"}
+SETTING_WORDS = {"printer_id": "printer", "material_id": "material", "nozzle_mm": "nozzle", "layer_mm": "layer height",
+                 "infill_percent": "infill", "infill_pattern": "infill pattern", "walls": "walls",
+                 "top_layers": "top layers", "bottom_layers": "bottom layers", "supports": "supports",
+                 "support_angle_deg": "support angle", "adhesion": "bed adhesion", "rotation": "turning the part"}
+SETTING_UNITS = {"infill_percent": "%", "layer_mm": " mm", "nozzle_mm": " mm", "support_angle_deg": "°"}
+
+
+def _setup(job: Job) -> dict[str, Any]:
+    return job.model_dump(mode="json", include=UNDO_FIELDS)
+
+
+def describe_change(before: PrintSettings, after: PrintSettings) -> str:
+    """'infill 40%, walls 4' for the fields that differ."""
+    a, b = before.model_dump(mode="json"), after.model_dump(mode="json")
+    out = []
+    for k in SETTING_WORDS:
+        if a.get(k) == b.get(k):
+            continue
+        if k == "rotation":
+            out.append("turning the part")
+        else:
+            v = b[k]
+            out.append(f"{SETTING_WORDS[k]} {str(v).replace('_', ' ')}{SETTING_UNITS.get(k, '')}")
+    return ", ".join(out)
+
+
+def _remember(job: Job, before: dict[str, Any], label: str, meshes: tuple[str, ...] = ()) -> None:
+    """Put the setup from before a change on the undo stack. `meshes` were backed up by `_backup_meshes`."""
+    n = max((e.n for e in job.undo), default=0) + 1
+    if meshes:
+        folder = store.path(job.job_id, UNDO_DIR) / str(n)
+        folder.mkdir(parents=True, exist_ok=True)
+        for part in meshes:
+            shutil.copyfile(store.path(job.job_id, MESH), folder / f"{part}.stl")
+    job.undo.append(UndoEntry(n=n, label=label, state=before, meshes=list(meshes)))
+    while len(job.undo) > UNDO_LIMIT:
+        old = job.undo.pop(0)
+        shutil.rmtree(store.path(job.job_id, UNDO_DIR) / str(old.n), ignore_errors=True)
+
+
+def undo(ws: Workspace, job_id: str, version: int) -> Job:
+    job = _versioned(ws, job_id, version)
+    if not job.undo:
+        raise BadRequest("There is nothing to undo.")
+    entry = job.undo.pop()
+    restored = Job.model_validate({**job.model_dump(mode="json", exclude=COMPUTED), **entry.state})
+    folder = store.path(job_id, UNDO_DIR) / str(entry.n)
+    if "p0" in entry.meshes:
+        mesh = store.read_mesh_file(folder / "p0.stl")
+        store.write_mesh(restored, mesh)
+        restored.stats = measure(store.mesh(restored))
+        restored.units = guess_units(restored.stats.size, restored.source_format == "step")
+    _rehash(ws, restored)
+    restored.results.risks = _scan(ws, restored)
+    job = _save(ws, restored)
+    shutil.rmtree(folder, ignore_errors=True)
+    return job
+
+
 def _versioned(ws: Workspace, job_id: str, version: int) -> Job:
     job = _owned(ws, job_id)
     if job.version != version:
@@ -252,6 +316,7 @@ def _versioned(ws: Workspace, job_id: str, version: int) -> Job:
 
 def update_settings(ws: Workspace, job_id: str, changes: dict[str, Any], version: int) -> Job:
     job = _versioned(ws, job_id, version)
+    before, old = _setup(job), job.settings
     unknown = sorted(set(changes) - set(PrintSettings.model_fields))
     if unknown:
         raise BadRequest(f"Unknown settings: {', '.join(unknown)}.")
@@ -268,15 +333,21 @@ def update_settings(ws: Workspace, job_id: str, changes: dict[str, Any], version
         job.settings_reviewed = True
     if "material_id" in changes:
         job.material_chosen = True
+    label = describe_change(old, job.settings)
+    if label:
+        _remember(job, before, label)
     return _save(ws, job)
 
 
 def update_context(ws: Workspace, job_id: str, context: dict[str, Any], version: int) -> Job:
     job = _versioned(ws, job_id, version)
+    before = _setup(job)
     try:
         job.context = PartContext.model_validate(context)
     except ValidationError as exc:
         raise BadRequest(_first_error(exc)) from exc
+    if job.context.model_dump(mode="json") != before["context"]:
+        _remember(job, before, "what the part is for")
     return _save(ws, job)
 
 
@@ -286,6 +357,7 @@ def scale(ws: Workspace, job_id: str, factor: float, version: int) -> Job:
         mesh = scaled(store.mesh(job), factor)
     except GeometryError as exc:
         raise BadRequest(str(exc)) from exc
+    _remember(job, _setup(job), f"scaling by {factor:g}", meshes=("p0",))
     store.write_mesh(job, mesh)
     stored = store.mesh(job)
     job.stats = measure(stored)
@@ -349,7 +421,10 @@ def recommend(ws: Workspace, job_id: str, material_chosen: bool | None = None) -
     rec = run_recommend(risks, job.stats, job.context, p, _materials(ws), job.settings, chosen)
 
     def apply(j: Job) -> None:
+        before = _setup(j)
         j.settings = rec.settings.model_copy(update={"rotation": j.settings.rotation})
+        if j.model_dump(mode="json", include=UNDO_FIELDS) != before or not j.settings_reviewed:
+            _remember(j, before, "recommended settings")
         j.settings_reviewed = True
         _rehash(ws, j)
         j.results.recommendation, j.results.recommendation_hash = rec, j.settings_hash

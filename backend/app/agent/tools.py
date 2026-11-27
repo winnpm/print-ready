@@ -263,6 +263,16 @@ def scale_model(ws: Workspace, job_id: str, inp: ScaleInput) -> ToolOutcome:
                        f"Scaled by {inp.factor:g} to {size[0]} x {size[1]} x {size[2]} mm", changed=True)
 
 
+def undo_last_change(ws: Workspace, job_id: str, _: NoInput) -> ToolOutcome:
+    job = services.get_job(ws, job_id)
+    label = job.undo_label
+    if label is None:
+        raise services.BadRequest("There is nothing to undo.")
+    job = services.undo(ws, job_id, job.version)
+    return ToolOutcome({"undid": label, "settings": _settings(job), "risks": risks_of(job), "status": status_of(job),
+                        "next_undo": job.undo_label}, f"Undid {label}", changed=True)
+
+
 # ------------------------------------------------------------ registry ---
 
 @dataclass(frozen=True)
@@ -302,6 +312,8 @@ TOOLS = [
          "seconds.", NoInput, estimate_print),
     Tool("scale_model", "Scale the whole model. Only when the user asked for it in this chat.", ScaleInput,
          scale_model),
+    Tool("undo_last_change", "Take back the most recent change to the part (by the user or by you), when the user "
+         "asks to undo or go back.", NoInput, undo_last_change),
 ]
 BY_NAME = {t.name: t for t in TOOLS}
 SPECS = [t.spec() for t in TOOLS]

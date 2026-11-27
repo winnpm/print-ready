@@ -8,10 +8,16 @@ async function openSample(page: import("@playwright/test").Page) {
   await page.getByRole("button", { name: "Skip for now" }).click();
 }
 
-test("without a key the panel says it is switched off", async ({ page }) => {
+test("the panel matches whether the server has a key", async ({ page, request }) => {
+  const { assistant } = await (await request.get("/api/health")).json();
   await openSample(page);
-  await expect(page.getByText("The assistant is switched off on this server.")).toBeVisible();
-  await expect(page.getByRole("textbox", { name: "Message to the assistant" })).toHaveCount(0);
+  const box = page.getByRole("textbox", { name: "Message to the assistant" });
+  if (assistant) {
+    await expect(box).toBeVisible();
+  } else {
+    await expect(page.getByText("The assistant is switched off on this server.")).toBeVisible();
+    await expect(box).toHaveCount(0);
+  }
   await expect(page.getByRole("button", { name: "Slice and estimate" })).toBeEnabled(); // the rest still works
 });
 
@@ -47,6 +53,6 @@ test("a scripted reply streams in, shows what changed, and reloads the part", as
   await expect(page.getByText("Changed walls to 4")).toBeVisible();
   await expect(page.locator(".chat-msg.assistant strong", { hasText: "walls" })).toBeVisible();
   await expect(page.getByText("Done.")).toBeVisible();
-  await expect(page.getByLabel("Walls")).toHaveValue("4"); // the part was reloaded after the change
+  await expect(page.getByLabel("Walls", { exact: true })).toHaveValue("4"); // the part was reloaded after the change
   await page.screenshot({ path: "e2e/screens/assistant.png" });
 });

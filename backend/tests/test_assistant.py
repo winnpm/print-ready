@@ -320,7 +320,7 @@ def test_key_never_leaves_the_server(client, use_fake, monkeypatch, fresh):
 
 def test_tool_specs_are_well_formed():
     names = [s["name"] for s in SPECS]
-    assert len(names) == len(set(names)) == 10
+    assert len(names) == len(set(names)) == len(TOOLS)
     for s in SPECS:
         assert s["description"] and s["input_schema"]["type"] == "object"
         assert "$defs" not in json.dumps(s["input_schema"])  # plain schemas, no references

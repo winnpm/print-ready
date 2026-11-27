@@ -27,7 +27,9 @@ VIEW_MAP = "view-map.npy"
 JOB = "job.json"
 GCODE = "part.gcode"
 TOOLPATH = "toolpath.bin"
+UNDO_DIR = "undo"
 MESH_CACHE = 4
+COMPUTED = {"stale", "readiness", "undo_label"}  # derived on read, never stored
 
 
 class NotFound(Exception):
@@ -98,7 +100,7 @@ class Store:
         target = self.path(job.job_id, JOB)
         fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=".job-", suffix=".json")
         with os.fdopen(fd, "w") as fh:
-            fh.write(job.model_dump_json(exclude={"stale", "readiness"}))
+            fh.write(job.model_dump_json(exclude=COMPUTED))
         os.replace(tmp, target)
 
     def create(self, job: Job, original_name: str, original: bytes, mesh: trimesh.Trimesh) -> Job:
@@ -170,6 +172,10 @@ class Store:
             while len(self._meshes) > MESH_CACHE:
                 self._meshes.popitem(last=False)
         return mesh
+
+    @staticmethod
+    def read_mesh_file(path: Path) -> trimesh.Trimesh:
+        return _read_stl(path.read_bytes())
 
     def view_map(self, job_id: str) -> np.ndarray | None:
         path = self.path(job_id, VIEW_MAP)

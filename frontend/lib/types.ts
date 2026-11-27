@@ -328,6 +328,10 @@ export interface Job {
   settings_reviewed: boolean;
   material_chosen: boolean;
   results: Results;
+  /** Newest last; what each change was and the setup before it */
+  undo: { n: number; label: string; state: Record<string, unknown>; meshes: string[] }[];
+  /** What the next undo takes back, or null */
+  undo_label: string | null;
   /** Results computed for other settings: kept, but not current */
   stale: ResultName[];
   readiness: Readiness;

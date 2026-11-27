@@ -136,6 +136,7 @@ export const updateSettings = (job: Job, changes: Partial<PrintSettings>) =>
   versioned(job, `/api/jobs/${job.job_id}/settings`, "PATCH", { changes });
 export const updateContext = (job: Job, context: PartContext) =>
   versioned(job, `/api/jobs/${job.job_id}/context`, "PATCH", { context });
+export const undoChange = (job: Job) => json<Job>(`/api/jobs/${job.job_id}/undo`, { method: "POST", json: { version: job.version } });
 export const scaleJob = (job: Job, factor: number) =>
   versioned(job, `/api/jobs/${job.job_id}/scale`, "POST", { factor });
 

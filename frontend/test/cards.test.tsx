@@ -20,7 +20,7 @@ function job(overrides: Partial<Job> = {}): Job {
     model_key: "m", view_simplified: false,
     settings: {} as Job["settings"], settings_hash: "h2", orientation_key: "o",
     context: { use: null, environment: null, priorities: [], flexible: false },
-    settings_reviewed: true, material_chosen: false,
+    settings_reviewed: true, material_chosen: false, undo: [], undo_label: null,
     results: {
       risks: {
         risks: [
