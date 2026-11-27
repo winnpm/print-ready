@@ -1,11 +1,15 @@
-"""The Job: one uploaded part with its settings, context and results. Part of the API contract."""
+"""The Job: one plate of parts with shared settings, context and results. Part of the API contract.
+
+A job holds one or more parts. The job's top-level model fields (filename, stats, units, repair, model_key,
+view_simplified and settings.rotation) mirror the selected part, so the single-part code (risk checks, orientations,
+the cut tool, scaling) acts on the selected part. `sync` copies them into the part; `pull` copies them back out."""
 from __future__ import annotations
 
 import time
 
-from pydantic import BaseModel, Field, computed_field
+from pydantic import BaseModel, Field, computed_field, model_validator
 
-from .schemas import (Estimate, MeshStats, OrientationCandidate, PartContext, PrintSettings, Recommendation,
+from .schemas import (IDENTITY, Estimate, Matrix3, MeshStats, OrientationCandidate, PartContext, PrintSettings, Recommendation,
                       RepairReport, RiskReport, Severity, UnitsGuess)
 
 
@@ -47,6 +51,28 @@ class UndoEntry(BaseModel):
     meshes: list[str] = Field(default_factory=list, description="Parts whose mesh was backed up before the change")
 
 
+MAX_PARTS = 12
+MAX_COPIES = 50
+MIRRORED = ("filename", "source_format", "stats", "units", "repair", "model_key", "view_simplified")
+
+
+class Part(BaseModel):
+    part_id: str = Field(description="'p0' is the first model and lives in the job's folder; others in parts/<id>/")
+    name: str
+    filename: str
+    source_format: str
+    stats: MeshStats
+    units: UnitsGuess
+    repair: RepairReport
+    model_key: str
+    view_simplified: bool = False
+    rotation: Matrix3 = IDENTITY
+    copies: int = Field(1, ge=1, le=MAX_COPIES)
+    positions: list[tuple[float, float]] = Field(
+        default_factory=lambda: [(0.0, 0.0)], description="Each copy's centre as an offset from the bed centre, mm")
+    pinned: list[bool] = Field(default_factory=lambda: [False], description="Copies moved by hand keep their spot")
+
+
 class Readiness(BaseModel):
     model_ok: bool
     risks_checked: bool
@@ -79,6 +105,41 @@ class Job(BaseModel):
     material_chosen: bool = Field(False, description="The user picked the material; the recommender keeps it")
     results: Results = Field(default_factory=Results)
     undo: list[UndoEntry] = Field(default_factory=list, description="Newest last")
+    parts: list[Part] = Field(default_factory=list)
+    selected: str = Field("p0", description="The part the Orientation card, the cut tool and scaling act on")
+    next_part: int = Field(1, description="Number for the next part id; never reused, so undo stays correct")
+
+    @model_validator(mode="after")
+    def _migrate(self) -> "Job":
+        """Jobs saved before parts existed hold one model: make it part p0."""
+        if not self.parts:
+            self.parts = [Part(part_id="p0", name=self.name, rotation=self.settings.rotation,
+                               **{k: getattr(self, k) for k in MIRRORED})]
+        if self.selected not in {p.part_id for p in self.parts}:
+            self.selected = self.parts[0].part_id
+            self.pull()
+        return self
+
+    def part(self, part_id: str | None = None) -> Part:
+        wanted = self.selected if part_id is None else part_id
+        for p in self.parts:
+            if p.part_id == wanted:
+                return p
+        raise KeyError(wanted)
+
+    def sync(self) -> None:
+        """Copy the top-level model fields into the selected part."""
+        p = self.part()
+        for k in MIRRORED:
+            setattr(p, k, getattr(self, k))
+        p.rotation = self.settings.rotation
+
+    def pull(self) -> None:
+        """Copy the selected part into the top-level model fields."""
+        p = self.part()
+        for k in MIRRORED:
+            setattr(self, k, getattr(p, k))
+        self.settings = self.settings.model_copy(update={"rotation": p.rotation})
 
     @computed_field  # type: ignore[prop-decorator]
     @property
@@ -115,7 +176,7 @@ class Job(BaseModel):
         critical = sum(1 for x in risks.risks if x.severity == Severity.critical) if checked else 0
         warnings = sum(1 for x in risks.risks if x.severity == Severity.warning) if checked else 0
         fresh = self.results.estimate is not None and "estimate" not in stale
-        model_ok = self.repair.watertight
+        model_ok = all(p.repair.watertight for p in self.parts)
         return Readiness(model_ok=model_ok, risks_checked=checked, critical=critical, warnings=warnings,
                          settings_reviewed=self.settings_reviewed, estimate_fresh=fresh,
                          ready=model_ok and checked and critical == 0 and fresh)
@@ -124,4 +185,5 @@ class Job(BaseModel):
         """The row shown in the parts list."""
         r = self.readiness
         worst = "critical" if r.critical else "warning" if r.warnings else "ok" if r.risks_checked else "unchecked"
-        return {"filename": self.filename, "size": list(self.stats.size), "worst": worst, "ready": r.ready}
+        return {"filename": self.filename, "size": list(self.stats.size), "worst": worst, "ready": r.ready,
+                "parts": len(self.parts), "copies": sum(p.copies for p in self.parts)}

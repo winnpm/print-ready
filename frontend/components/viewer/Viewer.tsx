@@ -1,16 +1,18 @@
 "use client";
-// The 3D view: the printer's bed at its real size, the part in print position with its risks coloured, and in
-// Print preview the sliced toolpath up to a chosen layer. Z is up, as in the backend.
+// The 3D view: the printer's bed at its real size, every copy of every part in print position with its risks
+// coloured, and in Print preview the sliced toolpath up to a chosen layer. Z is up, as in the backend.
+// In Move parts mode a copy can be dragged on the bed.
 import { OrbitControls } from "@react-three/drei";
-import { Canvas, useThree } from "@react-three/fiber";
-import { useEffect, useMemo, useRef } from "react";
+import { Canvas, useThree, type ThreeEvent } from "@react-three/fiber";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
 
 import { placedPositions } from "@/lib/geometry";
 import { expandFaces, faceSeverity, viewFaces, type ViewMesh } from "@/lib/mesh";
 import { KIND_COLOURS, KINDS, type DecodedToolpath } from "@/lib/toolpath";
-import type { Matrix3, Risk, Severity, Vec3 } from "@/lib/types";
+import { plateBox } from "@/lib/plate";
+import type { Part, Risk, Severity, Vec3 } from "@/lib/types";
 
 THREE.Object3D.DEFAULT_UP.set(0, 0, 1);
 
@@ -25,9 +27,20 @@ const SEV_COLOURS: Record<Severity, THREE.Color> = {
 };
 const BY_RANK = [BASE, SEV_COLOURS.info, SEV_COLOURS.warning, SEV_COLOURS.critical];
 
-export interface ViewerProps {
+/** A part with its viewer mesh (null while it loads). */
+export interface ViewPart {
+  part: Part;
   mesh: ViewMesh | null;
-  rotation: Matrix3;
+}
+
+export interface ViewerProps {
+  parts: ViewPart[];
+  selectedPart: string;
+  /** Drag copies on the bed instead of turning the view when the pointer starts on a copy */
+  moveMode?: boolean;
+  onMove?: (partId: string, index: number, x: number, y: number) => Promise<unknown> | void;
+  /** A click on a copy (not a drag) */
+  onPick?: (partId: string) => void;
   bed: Vec3;
   risks: Risk[];
   selectedRisk: Risk | null;
@@ -58,41 +71,170 @@ export default function Viewer(props: ViewerProps) {
   );
 }
 
-function Scene({ mesh, rotation, bed, risks, selectedRisk, mode, toolpath, layer, hiddenKinds, fitSignal,
-                 cutPlane }: ViewerProps) {
-  const rotKey = JSON.stringify(rotation);
-  const geometry = useMemo(() => {
-    if (!mesh) return null;
-    const placed = placedPositions(mesh.positions, mesh.indices, rotation);
-    const g = new THREE.BufferGeometry();
-    const pos = expandFaces(placed, mesh.indices);
-    g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
-    g.setAttribute("color", new THREE.BufferAttribute(new Float32Array(pos.length), 3));
-    g.computeVertexNormals();
-    g.computeBoundingSphere();
-    return g;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mesh, rotKey]);
-  useEffect(() => () => geometry?.dispose(), [geometry]);
+/** Placed geometry for each part, rebuilt only when its mesh or rotation changes. */
+function usePartGeometries(parts: ViewPart[]): Map<string, THREE.BufferGeometry> {
+  const cache = useRef(new Map<string, { key: string; mesh: ViewMesh; geometry: THREE.BufferGeometry }>());
+  const out = useMemo(() => {
+    const next = new Map<string, THREE.BufferGeometry>();
+    const seen = new Set<string>();
+    for (const { part, mesh } of parts) {
+      if (!mesh) continue;
+      const key = `${part.model_key}:${JSON.stringify(part.rotation)}`;
+      let hit = cache.current.get(part.part_id);
+      if (!hit || hit.key !== key || hit.mesh !== mesh) {
+        hit?.geometry.dispose();
+        const placed = placedPositions(mesh.positions, mesh.indices, part.rotation);
+        const g = new THREE.BufferGeometry();
+        const pos = expandFaces(placed, mesh.indices);
+        g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+        g.setAttribute("color", new THREE.BufferAttribute(new Float32Array(pos.length), 3));
+        g.computeVertexNormals();
+        g.computeBoundingBox();
+        g.computeBoundingSphere();
+        hit = { key, mesh, geometry: g };
+        cache.current.set(part.part_id, hit);
+      }
+      seen.add(part.part_id);
+      next.set(part.part_id, hit.geometry);
+    }
+    for (const [id, hit] of cache.current) {
+      if (!seen.has(id)) { hit.geometry.dispose(); cache.current.delete(id); }
+    }
+    return next;
+  }, [parts]);
+  useEffect(() => () => { for (const hit of cache.current.values()) hit.geometry.dispose(); cache.current.clear(); }, []);
+  return out;
+}
+
+interface Drag { partId: string; index: number; grab: THREE.Vector2; at: [number, number]; moved: boolean }
+
+const BED_PLANE = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
+
+function Scene({ parts, selectedPart, moveMode, onMove, onPick, bed, risks, selectedRisk, mode, toolpath, layer,
+                 hiddenKinds, fitSignal, cutPlane }: ViewerProps) {
+  const geometries = usePartGeometries(parts);
+  const controls = useThree((s) => s.controls) as unknown as OrbitControlsImpl | null;
+  const invalidate = useThree((s) => s.invalidate);
+  const [drag, setDrag] = useState<Drag | null>(null);
+  useEffect(() => { setDrag(null); }, [parts]);
+
+  const offsetOf = useCallback((partId: string | null | undefined, index = 0): [number, number] => {
+    const p = parts.find((v) => v.part.part_id === partId)?.part;
+    return (p?.positions[index] as [number, number] | undefined) ?? [0, 0];
+  }, [parts]);
 
   const sphere = useMemo(() => {
-    if (geometry?.boundingSphere) return geometry.boundingSphere.clone();
+    const box = plateBox(parts.map(({ part }) => ({ part, box: geometries.get(part.part_id)?.boundingBox ?? null })));
+    if (box) return box.getBoundingSphere(new THREE.Sphere());
     return new THREE.Sphere(new THREE.Vector3(0, 0, 0), Math.hypot(bed[0], bed[1]) / 2);
-  }, [geometry, bed]);
+  }, [parts, geometries, bed]);
+  // Frame the plate again when parts or copies change, and once each part's mesh has arrived.
+  const layoutKey = parts.map(({ part }) =>
+    `${part.part_id}:${part.model_key}:${part.copies}:${geometries.has(part.part_id) ? 1 : 0}`).join("|");
 
+  const hit = (e: ThreeEvent<PointerEvent>) => e.ray.intersectPlane(BED_PLANE, new THREE.Vector3());
+  const down = (partId: string, index: number) => (e: ThreeEvent<PointerEvent>) => {
+    if (!moveMode || mode === "preview") return;
+    e.stopPropagation();
+    const point = hit(e);
+    if (!point) return;
+    (e.target as Element).setPointerCapture?.(e.pointerId);
+    if (controls) controls.enabled = false;
+    const [x, y] = offsetOf(partId, index);
+    setDrag({ partId, index, grab: new THREE.Vector2(point.x - x, point.y - y), at: [x, y], moved: false });
+  };
+  const move = (e: ThreeEvent<PointerEvent>) => {
+    if (!drag) return;
+    e.stopPropagation();
+    const point = hit(e);
+    if (!point) return;
+    const at: [number, number] = [Math.round((point.x - drag.grab.x) * 2) / 2, Math.round((point.y - drag.grab.y) * 2) / 2];
+    setDrag({ ...drag, at, moved: drag.moved || Math.hypot(at[0] - offsetOf(drag.partId, drag.index)[0],
+                                                             at[1] - offsetOf(drag.partId, drag.index)[1]) > 0.5 });
+    invalidate();
+  };
+  const up = (e: ThreeEvent<PointerEvent>) => {
+    if (!drag) return;
+    e.stopPropagation();
+    (e.target as Element).releasePointerCapture?.(e.pointerId);
+    if (controls) controls.enabled = true;
+    if (drag.moved && onMove) {
+      const done = onMove(drag.partId, drag.index, drag.at[0], drag.at[1]);
+      if (done && typeof (done as Promise<unknown>).finally === "function") {
+        void (done as Promise<unknown>).finally(() => setDrag(null));
+      }
+    } else {
+      setDrag(null);
+      onPick?.(drag.partId);
+    }
+  };
+
+  const several = parts.length > 1 || parts.some(({ part }) => part.copies > 1);
+  const focusPart = selectedRisk?.part_id ? parts.find((v) => v.part.part_id === selectedRisk.part_id) : undefined;
+  const cutPart = parts.find((v) => v.part.part_id === selectedPart);
   return (
     <>
       <Bed size={bed} />
-      {geometry && mesh && (
-        <PartMesh geometry={geometry} faces={mesh.faces} risks={risks} selected={selectedRisk} mode={mode} />
-      )}
+      {parts.map(({ part, mesh }) => {
+        const geometry = geometries.get(part.part_id);
+        if (!geometry || !mesh) return null;
+        const own = risks.filter((r) => (r.part_id ?? "p0") === part.part_id && r.type.slice(0, 6) !== "plate_");
+        const mine = selectedRisk && (selectedRisk.part_id ?? "p0") === part.part_id ? selectedRisk : null;
+        return (
+          <group key={part.part_id}>
+            <PartColours geometry={geometry} faces={mesh.faces} risks={own} selected={mine} dimAll={!!selectedRisk && !mine} />
+            {part.positions.map((pos, k) => {
+              const at = drag && drag.partId === part.part_id && drag.index === k ? drag.at : pos;
+              return (
+                <group key={k} position={[at[0], at[1], 0]}>
+                  <PartMesh geometry={geometry} mode={mode}
+                            onPointerDown={down(part.part_id, k)} onPointerMove={move} onPointerUp={up}
+                            onClick={(e) => {
+                              if (moveMode || e.delta > 4 || parts.length < 2) return;
+                              e.stopPropagation();
+                              onPick?.(part.part_id);
+                            }} />
+                  {several && part.part_id === selectedPart && mode !== "preview" && (
+                    <Outline box={geometry.boundingBox} />
+                  )}
+                </group>
+              );
+            })}
+          </group>
+        );
+      })}
       {mode === "preview" && toolpath && (
         <ToolpathView toolpath={toolpath} bed={bed} layer={layer} hidden={hiddenKinds} />
       )}
-      {cutPlane && geometry && <CutPlaneView plane={cutPlane} geometry={geometry} />}
-      <Fit sphere={sphere} signal={`${fitSignal}:${mesh?.faces ?? 0}:${rotKey}`} />
-      <Focus risk={selectedRisk} geometry={geometry} faces={mesh?.faces ?? 0} />
+      {cutPlane && cutPart && geometries.get(cutPart.part.part_id) && (
+        <group position={[...offsetOf(cutPart.part.part_id), 0]}>
+          <CutPlaneView plane={cutPlane} geometry={geometries.get(cutPart.part.part_id)!} />
+        </group>
+      )}
+      <Fit sphere={sphere} signal={`${fitSignal}:${layoutKey}`} />
+      <Focus risk={selectedRisk} geometry={focusPart ? geometries.get(focusPart.part.part_id) ?? null : null}
+             faces={focusPart?.mesh?.faces ?? 0} offset={selectedRisk?.part_id ? offsetOf(selectedRisk.part_id) : [0, 0]} />
     </>
+  );
+}
+
+/** A rectangle on the bed around a copy of the selected part. */
+function Outline({ box }: { box: THREE.Box3 | null }) {
+  const geometry = useMemo(() => {
+    if (!box) return null;
+    const m = 1.5;
+    const [x0, y0, x1, y1] = [box.min.x - m, box.min.y - m, box.max.x + m, box.max.y + m];
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.Float32BufferAttribute(
+      [x0, y0, 0.2, x1, y0, 0.2, x1, y0, 0.2, x1, y1, 0.2, x1, y1, 0.2, x0, y1, 0.2, x0, y1, 0.2, x0, y0, 0.2], 3));
+    return g;
+  }, [box]);
+  useEffect(() => () => geometry?.dispose(), [geometry]);
+  if (!geometry) return null;
+  return (
+    <lineSegments geometry={geometry}>
+      <lineBasicMaterial color="#1c7ed6" />
+    </lineSegments>
   );
 }
 
@@ -129,12 +271,13 @@ function Bed({ size }: { size: Vec3 }) {
 
 // ------------------------------------------------------------------ part ---
 
-function PartMesh({ geometry, faces, risks, selected, mode }: {
+/** Writes the risk colours into a part's geometry; every copy shares it. */
+function PartColours({ geometry, faces, risks, selected, dimAll }: {
   geometry: THREE.BufferGeometry;
   faces: number;
   risks: Risk[];
   selected: Risk | null;
-  mode: ViewMode;
+  dimAll: boolean;
 }) {
   const invalidate = useThree((s) => s.invalidate);
   useEffect(() => {
@@ -146,22 +289,35 @@ function PartMesh({ geometry, faces, risks, selected, mode }: {
         colours[o] = c.r; colours[o + 1] = c.g; colours[o + 2] = c.b;
       }
     };
-    if (selected) {
+    if (selected || dimAll) {
       for (let f = 0; f < faces; f++) put(f, DIM);
-      const c = SEV_COLOURS[selected.severity];
-      for (const f of viewFaces(selected)) if (f < faces) put(f, c);
+      if (selected) {
+        const c = SEV_COLOURS[selected.severity];
+        for (const f of viewFaces(selected)) if (f < faces) put(f, c);
+      }
     } else {
       const ranks = faceSeverity(faces, risks);
       for (let f = 0; f < faces; f++) put(f, BY_RANK[ranks[f]]);
     }
     attr.needsUpdate = true;
     invalidate();
-  }, [geometry, faces, risks, selected, invalidate]);
+  }, [geometry, faces, risks, selected, dimAll, invalidate]);
+  return null;
+}
 
+function PartMesh({ geometry, mode, onPointerDown, onPointerMove, onPointerUp, onClick }: {
+  geometry: THREE.BufferGeometry;
+  mode: ViewMode;
+  onPointerDown?: (e: ThreeEvent<PointerEvent>) => void;
+  onPointerMove?: (e: ThreeEvent<PointerEvent>) => void;
+  onPointerUp?: (e: ThreeEvent<PointerEvent>) => void;
+  onClick?: (e: ThreeEvent<MouseEvent>) => void;
+}) {
   const seeThrough = mode === "see_through";
   const ghost = mode === "preview";
   return (
-    <mesh geometry={geometry}>
+    <mesh geometry={geometry} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp}
+          onClick={onClick}>
       <meshStandardMaterial
         key={mode}
         vertexColors
@@ -308,7 +464,13 @@ export function facesNormal(positions: ArrayLike<number>, faceIds: number[], fac
 }
 
 /** Turn the camera to look straight at the selected risk's faces (from below, for an overhang). */
-function Focus({ risk, geometry, faces }: { risk: Risk | null; geometry: THREE.BufferGeometry | null; faces: number }) {
+function Focus({ risk, geometry, faces, offset }: {
+  risk: Risk | null;
+  geometry: THREE.BufferGeometry | null;
+  faces: number;
+  /** Where the risk's part sits on the plate (its first copy); [0, 0] for plate risks */
+  offset: [number, number];
+}) {
   const camera = useThree((s) => s.camera);
   const controls = useThree((s) => s.controls) as unknown as OrbitControlsImpl | null;
   const invalidate = useThree((s) => s.invalidate);
@@ -318,7 +480,7 @@ function Focus({ risk, geometry, faces }: { risk: Risk | null; geometry: THREE.B
     if (key === last.current) return;
     last.current = key;
     if (!controls || !risk?.location) return;
-    const target = new THREE.Vector3(...risk.location);
+    const target = new THREE.Vector3(risk.location[0] + offset[0], risk.location[1] + offset[1], risk.location[2]);
     const distance = camera.position.distanceTo(controls.target);
     const normal = geometry
       ? facesNormal((geometry.getAttribute("position") as THREE.BufferAttribute).array, viewFaces(risk), faces)
@@ -334,6 +496,7 @@ function Focus({ risk, geometry, faces }: { risk: Risk | null; geometry: THREE.B
     camera.position.copy(target).addScaledVector(dir, distance);
     controls.update();
     invalidate();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [risk, camera, controls, invalidate, geometry, faces]);
   return null;
 }

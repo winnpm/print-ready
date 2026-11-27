@@ -34,8 +34,13 @@
 ## D. Several parts on one plate
 - `Part(part_id, name, filename, source_format, stats, units, repair, model_key, view_simplified, rotation, copies,
   positions)`. Part `p0` is the first model and lives at the job's root folder (old jobs load unchanged); others in
-  `parts/<id>/`. The job's top-level model fields mirror `p0` so single-part code keeps working; `settings.rotation`
-  mirrors the selected part's rotation.
+  `parts/<id>/`. Part ids are never reused (`next_part`), so undo stays correct. The job's top-level model fields
+  and `settings.rotation` mirror the selected part (`Job.sync` / `Job.pull`), so the single-part code (risk checks,
+  orientations, cut, scaling) acts on the selected part unchanged. The settings hash leaves the rotation out and
+  covers every part's mesh, rotation and copy positions, so selecting a part changes no result.
+- Per-part risk reports are cached on disk by their setup hash (`risk-cache/`), so moving a copy re-checks only the
+  plate. The plate is arranged again after any change to a footprint, the copies, or the printer.
+- Moving without dragging: in Move parts mode, buttons nudge a copy of the selected part by 5 mm (WCAG 2.5.7).
 - Positions are offsets of each copy's centre from the bed centre, in mm. `arrange(parts, bed)`: shelf packing by
   each copy's footprint rectangle with a 5 mm gap, largest first; copies placed by hand keep their spot.
 - Plate checks (new risk types `plate_overlap`, `plate_outside`): footprints overlapping (critical, both parts named),

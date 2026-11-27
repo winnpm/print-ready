@@ -54,6 +54,8 @@ class RiskType(str, Enum):
     bed_adhesion = "bed_adhesion"
     tipping = "tipping"
     warping = "warping"
+    plate_overlap = "plate_overlap"
+    plate_outside = "plate_outside"
 
 
 MetricValue = float | int | str | bool | None
@@ -71,6 +73,7 @@ class Risk(BaseModel):
         None, description="The same faces on the viewer's simplified mesh; None when the viewer shows the full mesh")
     location: tuple[float, float, float] | None = Field(None, description="Where it is, mm, in print position")
     metrics: dict[str, MetricValue] = Field(default_factory=dict, description="The measured numbers behind it")
+    part_id: str | None = Field(None, description="The part it is on; None for a plate risk (location in plate mm)")
 
 
 class RiskReport(BaseModel):
@@ -255,6 +258,15 @@ ESTIMATE_NOTE = ("Time and filament are PrusaSlicer's estimate with typical spee
                  "as a guide.")
 
 
+class PartEstimate(BaseModel):
+    part_id: str
+    name: str
+    copies: int
+    time_s: float = Field(description="Share of the plate's time, all copies (approximate)")
+    filament_g: float = Field(description="Share of the plate's plastic, all copies, with its share of skirt and supports")
+    cost: float
+
+
 class Estimate(BaseModel):
     source: Literal["slicer", "rough"]
     rough_reason: str | None = None
@@ -270,3 +282,4 @@ class Estimate(BaseModel):
     note: str = ESTIMATE_NOTE
     settings_hash: str = ""
     gcode_available: bool = False
+    parts: list[PartEstimate] = Field(default_factory=list, description="Per part, when the plate has several")

@@ -21,13 +21,23 @@ function job(overrides: Partial<Job> = {}): Job {
     settings: {} as Job["settings"], settings_hash: "h2", orientation_key: "o",
     context: { use: null, environment: null, priorities: [], flexible: false },
     settings_reviewed: true, material_chosen: false, undo: [], undo_label: null,
+    parts: [{ part_id: "p0", name: "Bracket", filename: "bracket.stl", source_format: "stl",
+              stats: { size: [40, 10, 15], volume_mm3: 1, volume_approximate: false, area_mm2: 1, triangles: 20, bodies: 1 },
+              units: { unit: "mm", scale_to_mm: 1, confidence: "high", reason: "" },
+              repair: { merged_vertices: 0, removed_degenerate_faces: 0, removed_duplicate_faces: 0, fixed_winding: false,
+                        flipped_normals: false, filled_holes: 0, watertight: true },
+              model_key: "m", view_simplified: false, rotation: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], copies: 1,
+              positions: [[0, 0]], pinned: [false] }],
+    selected: "p0", next_part: 1,
     results: {
       risks: {
         risks: [
           { id: "tipping-1", type: "tipping", severity: "critical", title: "Will tip over", explanation: "Weight outside.",
-            suggestion: "Rotate it.", face_indices: [1], display_face_indices: null, location: [0, 0, 0], metrics: {} },
+            suggestion: "Rotate it.", face_indices: [1], display_face_indices: null, location: [0, 0, 0], metrics: {},
+            part_id: "p0" },
           { id: "bridge-1", type: "bridge", severity: "info", title: "Short bridge", explanation: "Held at edges.",
-            suggestion: "Fine.", face_indices: [2], display_face_indices: null, location: [0, 0, 5], metrics: {} },
+            suggestion: "Fine.", face_indices: [2], display_face_indices: null, location: [0, 0, 5], metrics: {},
+            part_id: "p0" },
         ],
         summary: "1 critical problem, 1 note", settings_hash: "h2", not_checked: [],
       },
@@ -75,7 +85,8 @@ describe("RisksCard", () => {
     const onScale = vi.fn();
     const inches = job({ units: { unit: "inch", scale_to_mm: 25.4, confidence: "medium", reason: "Small." } });
     inches.results.risks!.risks = [{ id: "units-1", type: "units", severity: "warning", title: "The size looks wrong",
-      explanation: "Small.", suggestion: "Scale it.", face_indices: [], display_face_indices: null, location: null, metrics: {} }];
+      explanation: "Small.", suggestion: "Scale it.", face_indices: [], display_face_indices: null, location: null, metrics: {},
+      part_id: "p0" }];
     render(<RisksCard job={inches} selectedId="units-1" onSelect={noop} onRecheck={noop} onScale={onScale} busy={false} />);
     fireEvent.click(screen.getByRole("button", { name: /Scale to millimetres/ }));
     expect(onScale).toHaveBeenCalledWith(25.4);
@@ -85,7 +96,8 @@ describe("RisksCard", () => {
 describe("EstimateCard", () => {
   const estimate = { source: "slicer" as const, rough_reason: null, time_s: 3720, filament_mm: 1300, filament_g: 3.9,
     part_g: 3.8, support_g: 0, adhesion_g: 0.1, cost: 0.08, currency: "USD", simplified: false,
-    note: "Time and filament are PrusaSlicer's estimate", settings_hash: "h1", gcode_available: true };
+    note: "Time and filament are PrusaSlicer's estimate", settings_hash: "h1", gcode_available: true,
+    parts: [] as { part_id: string; name: string; copies: number; time_s: number; filament_g: number; cost: number }[] };
 
   it("never shows an out-of-date estimate as current", () => {
     const j = job({ stale: ["estimate", "toolpath"] });
@@ -103,6 +115,21 @@ describe("EstimateCard", () => {
     expect(screen.getByText("Rough estimate.")).toBeTruthy();
     expect(screen.getByText(/PrusaSlicer took too long/)).toBeTruthy();
     expect(screen.getAllByText("1 h 2 min").length).toBe(2); // the card's status line and its body
+  });
+});
+
+describe("EstimateCard on a plate", () => {
+  it("shows each part's share when the plate has several parts", () => {
+    const j = job();
+    j.results.estimate = { source: "slicer", rough_reason: null, time_s: 3600, filament_mm: 1000, filament_g: 12,
+      part_g: 12, support_g: 0, adhesion_g: 0, cost: 0.24, currency: "USD", simplified: false, note: "n",
+      settings_hash: "h2", gcode_available: true,
+      parts: [{ part_id: "p0", name: "Bracket", copies: 3, time_s: 2400, filament_g: 9, cost: 0.18 },
+              { part_id: "p1", name: "Clip", copies: 1, time_s: 1200, filament_g: 3, cost: 0.06 }] };
+    render(<EstimateCard job={j} busy={false} gcodeHref="/x" onSlice={noop} onPreview={noop} />);
+    expect(screen.getByRole("rowheader", { name: "Bracket ×3" })).toBeTruthy();
+    expect(screen.getByRole("rowheader", { name: "Clip" })).toBeTruthy();
+    expect(screen.getByText(/so they are approximate/)).toBeTruthy();
   });
 });
 

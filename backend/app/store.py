@@ -19,7 +19,8 @@ import trimesh
 from scipy.spatial import cKDTree
 
 from .geometry.simplify import LITE_FACES, simplified
-from .jobs import Job
+from .jobs import Job, Part
+from .schemas import RiskReport
 
 MESH = "mesh.stl"
 VIEW = "view.bin"
@@ -28,7 +29,10 @@ JOB = "job.json"
 GCODE = "part.gcode"
 TOOLPATH = "toolpath.bin"
 UNDO_DIR = "undo"
-MESH_CACHE = 4
+PARTS_DIR = "parts"
+RISK_CACHE = "risk-cache"
+RISK_CACHE_SIZE = 64
+MESH_CACHE = 8
 COMPUTED = {"stale", "readiness", "undo_label"}  # derived on read, never stored
 
 
@@ -85,6 +89,14 @@ class Store:
     def path(self, job_id: str, name: str) -> Path:
         return self.dir(job_id) / name
 
+    def part_dir(self, job_id: str, part_id: str) -> Path:
+        """p0 lives in the job's folder (so jobs from before parts load unchanged), others in parts/<id>/."""
+        if part_id == "p0":
+            return self.dir(job_id)
+        if not part_id.isalnum():
+            raise NotFound("part")
+        return self.dir(job_id) / PARTS_DIR / part_id
+
     def lock(self, job_id: str) -> threading.RLock:
         with self._locks_guard:
             return self._locks[job_id]
@@ -98,6 +110,7 @@ class Store:
 
     def _write(self, job: Job) -> None:
         target = self.path(job.job_id, JOB)
+        job.sync()
         fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=".job-", suffix=".json")
         with os.fdopen(fd, "w") as fh:
             fh.write(job.model_dump_json(exclude=COMPUTED))
@@ -141,32 +154,41 @@ class Store:
                 del self._meshes[key]
 
     # -------------------------------------------------------------- meshes ---
-    def write_mesh(self, job: Job, mesh: trimesh.Trimesh) -> None:
-        """Store the mesh and its viewer copy; sets `model_key` and `view_simplified` on the job."""
-        folder = self.dir(job.job_id)
+    def write_mesh(self, job: Job, mesh: trimesh.Trimesh, part_id: str | None = None) -> None:
+        """Store a part's mesh and its viewer copy (the selected part by default). Sets `model_key` and
+        `view_simplified` on the part, and on the job's top-level fields when it is the selected part."""
+        pid = job.selected if part_id is None else part_id
+        folder = self.part_dir(job.job_id, pid)
+        folder.mkdir(parents=True, exist_ok=True)
         buf = io.BytesIO()
         mesh.export(buf, file_type="stl")
         (folder / MESH).write_bytes(buf.getvalue())
         stored = _read_stl(buf.getvalue())
-        job.model_key = mesh_key(stored)
+        key = mesh_key(stored)
         view, was_simplified = simplified(stored, LITE_FACES)
         (folder / VIEW).write_bytes(view_bytes(view))
         (folder / VIEW_MAP).unlink(missing_ok=True)
         if was_simplified:
             _, nearest = cKDTree(stored.triangles_center).query(view.triangles_center)
             np.save(folder / VIEW_MAP, nearest.astype(np.int64))
-        job.view_simplified = was_simplified
+        if pid == job.selected:
+            job.model_key, job.view_simplified = key, was_simplified
+        for p in job.parts:
+            if p.part_id == pid:
+                p.model_key, p.view_simplified = key, was_simplified
         with self._mesh_guard:
-            self._meshes[(job.job_id, job.model_key)] = stored
+            self._meshes[(job.job_id, key)] = stored
 
-    def mesh(self, job: Job) -> trimesh.Trimesh:
-        """The stored mesh, exactly as saved (face order is the reference for every risk)."""
-        key = (job.job_id, job.model_key)
+    def mesh(self, job: Job, part: Part | None = None) -> trimesh.Trimesh:
+        """A part's stored mesh (the selected part by default), exactly as saved: its face order is the
+        reference for every risk."""
+        pid, model_key = (job.selected, job.model_key) if part is None else (part.part_id, part.model_key)
+        key = (job.job_id, model_key)
         with self._mesh_guard:
             if key in self._meshes:
                 self._meshes.move_to_end(key)
                 return self._meshes[key]
-        mesh = _read_stl(self.path(job.job_id, MESH).read_bytes())
+        mesh = _read_stl((self.part_dir(job.job_id, pid) / MESH).read_bytes())
         with self._mesh_guard:
             self._meshes[key] = mesh
             while len(self._meshes) > MESH_CACHE:
@@ -177,9 +199,29 @@ class Store:
     def read_mesh_file(path: Path) -> trimesh.Trimesh:
         return _read_stl(path.read_bytes())
 
-    def view_map(self, job_id: str) -> np.ndarray | None:
-        path = self.path(job_id, VIEW_MAP)
+    def view_map(self, job_id: str, part_id: str = "p0") -> np.ndarray | None:
+        path = self.part_dir(job_id, part_id) / VIEW_MAP
         return np.load(path) if path.exists() else None
+
+    # ---------------------------------------------------------- risk cache ---
+    def cached_risks(self, job_id: str, key: str) -> RiskReport | None:
+        """One part's risk report for a setup hash, so a plate change does not check every part again."""
+        path = self.path(job_id, RISK_CACHE) / f"{key}.json"
+        try:
+            return RiskReport.model_validate_json(path.read_text())
+        except (FileNotFoundError, ValueError):
+            return None
+
+    def cache_risks(self, job_id: str, key: str, report: RiskReport) -> None:
+        folder = self.path(job_id, RISK_CACHE)
+        folder.mkdir(exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=folder, prefix=".r-", suffix=".json")
+        with os.fdopen(fd, "w") as fh:
+            fh.write(report.model_dump_json())
+        os.replace(tmp, folder / f"{key}.json")
+        files = sorted(folder.glob("*.json"), key=lambda f: f.stat().st_mtime)
+        for old in files[:-RISK_CACHE_SIZE]:
+            old.unlink(missing_ok=True)
 
     # ---------------------------------------------------------------- busy ---
     def start(self, job_id: str, what: str) -> None:

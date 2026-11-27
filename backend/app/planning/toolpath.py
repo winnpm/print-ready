@@ -48,6 +48,9 @@ class Toolpath:
     thinned: bool = False
     settings_hash: str = ""
     totals: dict[str, float] = field(default_factory=dict)  # PrusaSlicer's own footer numbers
+    owner_grams: list[float] = field(default_factory=list)  # per region owner, when regions were given
+    owner_time_s: list[float] = field(default_factory=list)
+    unowned_grams: float = 0.0
 
     @property
     def total_grams(self) -> float:
@@ -100,8 +103,14 @@ def parse_duration(text: str) -> float:
     return total
 
 
+Region = tuple[float, float, float, float, int]  # x0, y0, x1, y1 in bed mm, owner index
+REGION_MARGIN_MM = 1.0
+
+
 def read_toolpath(path: Path, density_g_cm3: float, raft_layers: int = 0,
-                  max_segments: int = MAX_SEGMENTS) -> Toolpath:
+                  max_segments: int = MAX_SEGMENTS, regions: list[Region] | None = None) -> Toolpath:
+    """`regions`: footprints on the bed. Each extruding move counts for the owner of the footprint its midpoint
+    is in (1 mm margin); moves outside every footprint (skirt, supports reaching out) are counted as unowned."""
     grams_per_mm = math.pi * (FILAMENT_DIAMETER_MM / 2) ** 2 * density_g_cm3 / 1000.0
     seg = array("f")
     kinds = array("B")
@@ -112,6 +121,8 @@ def read_toolpath(path: Path, density_g_cm3: float, raft_layers: int = 0,
     time_by_kind = [0.0] * len(KINDS)
     travel = 0.0
     totals: dict[str, float] = {}
+    move_e = array("f")
+    move_t = array("f")
 
     x = y = 0.0
     e_abs = 0.0
@@ -169,6 +180,9 @@ def read_toolpath(path: Path, density_g_cm3: float, raft_layers: int = 0,
                         k = adhesion  # PrusaSlicer tags raft layers as support
                     seg.extend((x, y, nx, ny))
                     kinds.append(k)
+                    if regions:
+                        move_e.append(e)
+                        move_t.append(seconds)
                     e_by_kind[k] += e
                     time_by_kind[k] += seconds
                     row[k] += seconds
@@ -188,14 +202,50 @@ def read_toolpath(path: Path, density_g_cm3: float, raft_layers: int = 0,
     segments = np.frombuffer(seg, dtype=np.float32).reshape(-1, 4) if len(seg) else np.zeros((0, 4), np.float32)
     kind_arr = np.frombuffer(kinds, dtype=np.uint8) if len(kinds) else np.zeros(0, np.uint8)
     starts = np.asarray(layer_start, dtype=np.int64)
+    owner_g: list[float] = []
+    owner_t: list[float] = []
+    unowned = 0.0
+    if regions:
+        owner_g, owner_t, unowned = _attribute(segments, np.frombuffer(move_e, np.float32),
+                                               np.frombuffer(move_t, np.float32), regions, grams_per_mm)
     segments, kind_arr, starts, thinned = _thin(segments, kind_arr, starts, max_segments)
     return Toolpath(
+        owner_grams=owner_g, owner_time_s=owner_t, unowned_grams=unowned,
         segments=segments, kind=kind_arr, layer_z=np.asarray(layer_z, np.float32),
         layer_start=starts.astype(np.uint32),
         grams={KINDS[i]: e_by_kind[i] * grams_per_mm for i in range(len(KINDS)) if e_by_kind[i] > 0},
         time_s={KINDS[i]: time_by_kind[i] for i in range(len(KINDS)) if time_by_kind[i] > 0},
         layer_time_s=layer_time, travel_s=travel, thinned=thinned, totals=totals,
     )
+
+
+def _attribute(segments: np.ndarray, e: np.ndarray, t: np.ndarray, regions: list[Region],
+               grams_per_mm: float) -> tuple[list[float], list[float], float]:
+    """Filament and time per region owner, looked up on a 1 mm grid of the bed so it stays linear in moves."""
+    n_owners = max(r[4] for r in regions) + 1
+    if len(e) == 0:
+        return [0.0] * n_owners, [0.0] * n_owners, 0.0
+    mx = (segments[:, 0] + segments[:, 2]) / 2
+    my = (segments[:, 1] + segments[:, 3]) / 2
+    x_lo = min(r[0] for r in regions) - REGION_MARGIN_MM
+    y_lo = min(r[1] for r in regions) - REGION_MARGIN_MM
+    nx = int(np.ceil(max(r[2] for r in regions) + REGION_MARGIN_MM - x_lo)) + 1
+    ny = int(np.ceil(max(r[3] for r in regions) + REGION_MARGIN_MM - y_lo)) + 1
+    grid = np.full((nx, ny), -1, dtype=np.int32)
+    for x0, y0, x1, y1, owner in regions:
+        i0, j0 = int(np.floor(x0 - REGION_MARGIN_MM - x_lo)), int(np.floor(y0 - REGION_MARGIN_MM - y_lo))
+        i1, j1 = int(np.ceil(x1 + REGION_MARGIN_MM - x_lo)), int(np.ceil(y1 + REGION_MARGIN_MM - y_lo))
+        cells = grid[max(i0, 0):max(i1, 0), max(j0, 0):max(j1, 0)]
+        cells[cells < 0] = owner
+    i = np.floor(mx - x_lo).astype(np.int64)
+    j = np.floor(my - y_lo).astype(np.int64)
+    inside = (i >= 0) & (i < nx) & (j >= 0) & (j < ny)
+    owner = np.full(len(e), -1, dtype=np.int64)
+    owner[inside] = grid[i[inside], j[inside]]
+    owned = owner >= 0
+    grams = np.bincount(owner[owned], weights=e[owned], minlength=n_owners) * grams_per_mm
+    secs = np.bincount(owner[owned], weights=t[owned], minlength=n_owners)
+    return grams.tolist(), secs.tolist(), float(e[~owned].sum() * grams_per_mm)
 
 
 def _first_float(line: str) -> float:

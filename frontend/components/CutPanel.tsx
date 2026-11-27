@@ -1,9 +1,11 @@
 "use client";
-// The cut tool: choose a direction and a position (the plane is drawn in the viewer), then keep one side.
+// The cut tool: choose a direction and a position (the plane is drawn in the viewer), then keep one side, or keep
+// both (the second piece becomes another part on the plate).
 import { useEffect, useId, useRef, useState } from "react";
 
 import * as api from "@/lib/api";
-import type { Job } from "@/lib/types";
+import { selectedName } from "@/lib/plate";
+import { MAX_PARTS, type Job } from "@/lib/types";
 
 export type CutAxis = "x" | "y" | "z";
 export interface CutPlane { axis: CutAxis; position: number }
@@ -18,7 +20,7 @@ export function CutPanel({ job, busy, onPlane, onCut, onClose }: {
   job: Job;
   busy: boolean;
   onPlane: (plane: CutPlane | null) => void;
-  onCut: (plane: CutPlane, keep: "lower" | "upper") => void;
+  onCut: (plane: CutPlane, keep: "lower" | "upper" | "both") => void;
   onClose: () => void;
 }) {
   const id = useId();
@@ -57,7 +59,7 @@ export function CutPanel({ job, busy, onPlane, onCut, onClose }: {
   return (
     <section className="cut-panel" aria-labelledby={`${id}-h`}>
       <div className="chat-head">
-        <h2 id={`${id}-h`}>Cut the part</h2>
+        <h2 id={`${id}-h`}>Cut {job.parts.length > 1 ? selectedName(job) : "the part"}</h2>
         <button type="button" className="link" onClick={onClose}>Close</button>
       </div>
       <p className="muted small">Cut a part that is too big for the bed, or give it a flat base. The red plane shows
@@ -84,8 +86,11 @@ export function CutPanel({ job, busy, onPlane, onCut, onClose }: {
         <button type="button" className="primary" disabled={busy || !ranges} onClick={() => onCut({ axis, position }, "upper")}>
           Keep the {sides[1]}
         </button>
-        <button type="button" disabled title="Keeping both pieces comes with several parts on one plate">
-          Keep both (coming soon)
+        <button type="button" disabled={busy || !ranges || job.parts.length >= MAX_PARTS}
+                title={job.parts.length >= MAX_PARTS ? `A plate holds up to ${MAX_PARTS} parts`
+                                                     : "Keep both pieces as two parts on the plate"}
+                onClick={() => onCut({ axis, position }, "both")}>
+          Keep both
         </button>
       </div>
     </section>

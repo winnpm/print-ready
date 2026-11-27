@@ -107,6 +107,45 @@ test("upload, intake, risks, orientation, slice, preview, download", async ({ pa
   await shot(page, "10-cut-done");
   await page.getByRole("button", { name: "Undo: cutting off the right" }).click();
   await expect(page.getByRole("button", { name: /Too big for the printer/ })).toBeVisible();
+  // Keep both: the right half becomes a second part on the plate. Undo takes it off again.
+  await page.getByRole("button", { name: "Keep both" }).click();
+  await expect(page.getByRole("button", { name: "Undo: cutting 09 too big in two" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "09 too big (left)", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "09 too big (right)", exact: true })).toBeVisible();
+  await shot(page, "11-cut-both");
+  await page.getByRole("button", { name: "Undo: cutting 09 too big in two" }).click();
+  await expect(page.getByRole("button", { name: "09 too big (right)", exact: true })).toHaveCount(0);
+
+  // Several parts on one plate: copies, another part, a copy moved off the bed, Arrange, one slice.
+  await page.getByRole("button", { name: "+ New part" }).click();
+  await page.getByRole("button", { name: "Calibration cube" }).click();
+  await page.getByRole("button", { name: "Skip for now" }).click();
+  const copies = page.getByLabel("Copies of 01 calibration cube");
+  await copies.fill("3");
+  await copies.press("Enter");
+  await expect(page.locator(".viewer-bar").getByText("3 copies", { exact: true })).toBeVisible();
+  await page.getByLabel("Add a sample model").selectOption({ label: "Overhang wedge" });
+  await expect(page.locator(".viewer-bar").getByText("2 parts, 4 copies", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "02 overhang wedge", exact: true, pressed: true })).toBeVisible();
+  await shot(page, "12-plate");
+  await page.getByRole("button", { name: "✥ Move parts" }).click();
+  const right = page.getByRole("button", { name: "Move right 5 mm" });
+  const offBed = page.getByRole("button", { name: /02 overhang wedge: off the bed/ });
+  for (let i = 0; i < 30 && (await offBed.count()) === 0; i++) {
+    await right.click();
+    await expect(right).toBeEnabled();
+  }
+  await expect(offBed).toBeVisible();
+  await expect(page.getByRole("button", { name: "Undo: moving 02 overhang wedge" })).toBeVisible();
+  await shot(page, "13-off-the-bed");
+  await page.getByRole("button", { name: "Arrange" }).click();
+  await expect(offBed).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Undo: arranging the plate" })).toBeVisible();
+  await page.getByRole("button", { name: "Slice and estimate" }).click();
+  await expect(page.getByText("Each part's share (all its copies)")).toBeVisible({ timeout: 90_000 });
+  await expect(page.getByRole("rowheader", { name: "01 calibration cube ×3" })).toBeVisible();
+  await page.getByRole("button", { name: "Show print preview" }).click();
+  await shot(page, "14-plate-preview");
 
   expect(problems, problems.join("\n")).toEqual([]);
 });

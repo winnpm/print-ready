@@ -152,6 +152,27 @@ export const applySavings = (job: Job) =>
   json<Job>(`/api/jobs/${job.job_id}/saver/apply`, { method: "POST", json: { version: job.version } });
 
 export const meshData = (id: string) => binary(`/api/jobs/${id}/mesh`);
+export const partMeshData = (id: string, partId: string) => binary(`/api/jobs/${id}/parts/${partId}/mesh`);
+
+// ------------------------------------------------------------ the plate ---
+export const addSamplePart = (job: Job, file: string) =>
+  versioned(job, `/api/jobs/${job.job_id}/parts/sample`, "POST", { file });
+export const updatePart = (job: Job, partId: string, changes: { name?: string; copies?: number }) =>
+  versioned(job, `/api/jobs/${job.job_id}/parts/${partId}`, "PATCH", changes);
+export const removePart = (job: Job, partId: string) =>
+  json<Job>(`/api/jobs/${job.job_id}/parts/${partId}?version=${job.version}`, { method: "DELETE" });
+export const selectPart = (job: Job, partId: string) =>
+  versioned(job, `/api/jobs/${job.job_id}/parts/${partId}/select`, "POST", {});
+export const moveCopy = (job: Job, partId: string, index: number, x: number, y: number) =>
+  json<Job>(`/api/jobs/${job.job_id}/parts/${partId}/move`, { method: "POST", json: { version: job.version, index, x, y } });
+export const arrangePlate = (job: Job) =>
+  json<Job>(`/api/jobs/${job.job_id}/arrange`, { method: "POST", json: { version: job.version } });
+export async function addPartFile(job: Job, file: File): Promise<Job> {
+  const form = new FormData();
+  form.append("file", file);
+  form.append("version", String(job.version));
+  return json<Job>(`/api/jobs/${job.job_id}/parts`, { method: "POST", body: form });
+}
 export const toolpathData = (id: string) => binary(`/api/jobs/${id}/toolpath`);
 export async function gcodeUrl(id: string): Promise<string> {
   return `${API_URL}/api/jobs/${id}/gcode?token=${encodeURIComponent(await workspaceToken())}`;

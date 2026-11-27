@@ -36,7 +36,9 @@ export type RiskType =
   | "thin_wall"
   | "bed_adhesion"
   | "tipping"
-  | "warping";
+  | "warping"
+  | "plate_overlap"
+  | "plate_outside";
 
 export type MetricValue = number | string | boolean | null;
 
@@ -58,6 +60,8 @@ export interface Risk {
   location?: [number, number, number] | null;
   /** The measured numbers behind it. Default {} */
   metrics?: Record<string, MetricValue>;
+  /** The part it is on; null for a plate risk (location in plate mm). Default null */
+  part_id?: string | null;
 }
 
 export interface RiskReport {
@@ -257,6 +261,17 @@ export const ESTIMATE_NOTE =
   "print with, its settings, and your printer's firmware can give different numbers, so treat this " +
   "as a guide.";
 
+export interface PartEstimate {
+  part_id: string;
+  name: string;
+  copies: number;
+  /** Share of the plate's time, all copies (approximate) */
+  time_s: number;
+  /** Share of the plate's plastic, all copies, with its share of skirt and supports */
+  filament_g: number;
+  cost: number;
+}
+
 export interface Estimate {
   source: "slicer" | "rough";
   /** Default null */
@@ -278,6 +293,8 @@ export interface Estimate {
   settings_hash?: string;
   /** Default false */
   gcode_available?: boolean;
+  /** Per part, when the plate has several. Default [] */
+  parts?: PartEstimate[];
 }
 
 // ------------------------------------------------- jobs (backend/app/jobs.py) ---
@@ -324,6 +341,29 @@ export interface Readiness {
 
 export type ResultName = "risks" | "orientations" | "recommendation" | "estimate" | "toolpath" | "saver";
 
+/** One model on the plate (backend/app/jobs.py Part) */
+export interface Part {
+  /** 'p0' is the first model; others are p1, p2, ... */
+  part_id: string;
+  name: string;
+  filename: string;
+  source_format: string;
+  stats: MeshStats;
+  units: UnitsGuess;
+  repair: RepairReport;
+  model_key: string;
+  view_simplified: boolean;
+  rotation: Matrix3;
+  copies: number;
+  /** Each copy's centre as an offset from the bed centre, mm */
+  positions: [number, number][];
+  /** Copies moved by hand keep their spot */
+  pinned: boolean[];
+}
+
+export const MAX_PARTS = 12;
+export const MAX_COPIES = 50;
+
 export interface Job {
   job_id: string;
   workspace_id: string;
@@ -349,6 +389,12 @@ export interface Job {
   undo: { n: number; label: string; state: Record<string, unknown>; meshes: string[] }[];
   /** What the next undo takes back, or null */
   undo_label: string | null;
+  /** Every part on the plate; the top-level model fields mirror the selected one */
+  parts: Part[];
+  /** The part the Orientation card, the cut tool and scaling act on */
+  selected: string;
+  /** Number for the next part id */
+  next_part: number;
   /** Results computed for other settings: kept, but not current */
   stale: ResultName[];
   readiness: Readiness;
@@ -364,6 +410,9 @@ export interface JobSummary {
   size: [number, number, number];
   worst: "critical" | "warning" | "ok" | "unchecked";
   ready: boolean;
+  /** Missing on rows saved before plates */
+  parts?: number;
+  copies?: number;
 }
 
 export interface WorkspaceInfo {

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, File, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
@@ -142,6 +142,69 @@ def recommend(job_id: str, ws: Workspace = Depends(workspace)) -> Job:
 @router.post("/{job_id}/slice")
 def slice_job(job_id: str, ws: Workspace = Depends(workspace)) -> Job:
     return services.slice_job(ws, job_id)
+
+
+# ----------------------------------------------------------------- parts ---
+
+class PartSampleBody(Versioned):
+    file: str = Field(min_length=1, max_length=120)
+
+
+class PartPatch(Versioned):
+    name: str | None = Field(None, min_length=1, max_length=200)
+    copies: int | None = Field(None, ge=1, le=50)
+
+
+class MoveBody(Versioned):
+    index: int = Field(ge=0, le=49, description="Which copy, from 0")
+    x: float
+    y: float
+
+
+@router.post("/{job_id}/parts")
+async def add_part(job_id: str, file: UploadFile = File(...), version: int = Form(..., ge=1),
+                   ws: Workspace = Depends(workspace)) -> Job:
+    limit = services.SETTINGS.max_upload_bytes
+    data = await file.read(limit + 1)
+    if len(data) > limit:
+        raise TooLarge(f"This file is over the {limit / 1_048_576:.0f} MB limit.")
+    return await run_in_threadpool(services.add_part, ws, job_id, file.filename or "part", data, version)
+
+
+@router.post("/{job_id}/parts/sample")
+def add_sample_part(job_id: str, body: PartSampleBody, ws: Workspace = Depends(workspace)) -> Job:
+    return services.add_sample_part(ws, job_id, body.file, body.version)
+
+
+@router.patch("/{job_id}/parts/{part_id}")
+def update_part(job_id: str, part_id: str, body: PartPatch, ws: Workspace = Depends(workspace)) -> Job:
+    return services.update_part(ws, job_id, part_id, body.version, body.name, body.copies)
+
+
+@router.delete("/{job_id}/parts/{part_id}")
+def remove_part(job_id: str, part_id: str, version: int = Query(..., ge=1), ws: Workspace = Depends(workspace)) -> Job:
+    return services.remove_part(ws, job_id, part_id, version)
+
+
+@router.post("/{job_id}/parts/{part_id}/select")
+def select_part(job_id: str, part_id: str, body: Versioned, ws: Workspace = Depends(workspace)) -> Job:
+    return services.select_part(ws, job_id, part_id, body.version)
+
+
+@router.post("/{job_id}/parts/{part_id}/move")
+def move_copy(job_id: str, part_id: str, body: MoveBody, ws: Workspace = Depends(workspace)) -> Job:
+    return services.move_copy(ws, job_id, part_id, body.index, body.x, body.y, body.version)
+
+
+@router.post("/{job_id}/arrange")
+def arrange(job_id: str, body: Versioned, ws: Workspace = Depends(workspace)) -> Job:
+    return services.arrange_plate(ws, job_id, body.version)
+
+
+@router.get("/{job_id}/parts/{part_id}/mesh")
+def part_mesh(job_id: str, part_id: str, ws: Workspace = Depends(workspace)) -> Response:
+    return Response(services.view_mesh(ws, job_id, part_id), media_type="application/octet-stream",
+                    headers=NO_CACHE)
 
 
 @router.get("/{job_id}/mesh")

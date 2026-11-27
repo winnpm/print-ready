@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
@@ -13,7 +14,7 @@ import trimesh
 
 from ..geometry import placed
 from ..geometry.simplify import simplified
-from ..schemas import Adhesion, Estimate, MaterialProfile, PrinterProfile, PrintSettings, SupportMode
+from ..schemas import Adhesion, Estimate, MaterialProfile, PartEstimate, PrinterProfile, PrintSettings, SupportMode
 from .toolpath import Toolpath, read_toolpath
 
 log = logging.getLogger(__name__)
@@ -23,6 +24,7 @@ TIMEOUT_S = float(os.environ.get("SLICER_TIMEOUT_S", "300"))
 BRIM_MM = 5
 RAFT_LAYERS = 3
 GCODE_NAME = "part.gcode"
+MAX_PLATE_FACES = int(os.environ.get("MAX_PLATE_FACES", "3000000"))
 
 
 def slicer_config(p: PrinterProfile, m: MaterialProfile, s: PrintSettings) -> dict[str, str]:
@@ -89,47 +91,80 @@ def slicer_config(p: PrinterProfile, m: MaterialProfile, s: PrintSettings) -> di
     }
 
 
+@dataclass
+class PlateItem:
+    """One part on the plate: its stored mesh, rotation, and each copy's centre offset from the bed centre."""
+    part_id: str
+    name: str
+    mesh: trimesh.Trimesh
+    rotation: object
+    positions: list[tuple[float, float]] = field(default_factory=lambda: [(0.0, 0.0)])
+
+
 def slice_part(mesh: trimesh.Trimesh, p: PrinterProfile, m: MaterialProfile, s: PrintSettings, out_dir: Path,
                settings_hash: str = "", currency: str = "USD",
                timeout_s: float | None = None) -> tuple[Estimate, Toolpath | None]:
-    """Slice `mesh` (the stored mesh) in the orientation in `s`. Keeps the G-code in `out_dir`."""
-    part = placed(mesh, s.rotation)
-    lite, was_simplified = simplified(part)
+    """Slice one copy of `mesh` (the stored mesh), in the orientation in `s`, at the bed centre."""
+    return slice_plate([PlateItem("p0", "part", mesh, s.rotation)], p, m, s, out_dir, settings_hash, currency,
+                       timeout_s)
+
+
+def slice_plate(items: list[PlateItem], p: PrinterProfile, m: MaterialProfile, s: PrintSettings, out_dir: Path,
+                settings_hash: str = "", currency: str = "USD",
+                timeout_s: float | None = None) -> tuple[Estimate, Toolpath | None]:
+    """Slice every copy of every part at once, each at its own spot. Keeps the G-code in `out_dir`."""
+    bx, by = p.build_mm[0], p.build_mm[1]
+    placed_parts = [placed(it.mesh, it.rotation) for it in items]
+    lites = [simplified(part) for part in placed_parts]
+    was_simplified = any(flag for _, flag in lites)
     out_dir.mkdir(parents=True, exist_ok=True)
     gcode = out_dir / GCODE_NAME
     gcode.unlink(missing_ok=True)
+    limit = TIMEOUT_S if timeout_s is None else timeout_s
 
     def rough(reason: str) -> tuple[Estimate, None]:
         log.info("rough estimate: %s", reason)
-        return rough_estimate(part, p, m, s, reason, settings_hash, currency), None
+        return rough_plate(items, placed_parts, p, m, s, reason, settings_hash, currency), None
 
+    faces = sum(len(lite.faces) * len(it.positions) for (lite, _), it in zip(lites, items))
+    if faces > MAX_PLATE_FACES:
+        return rough(f"The plate has {faces:,} triangles in all, more than this server slices at once.")
     if shutil.which(SLICER) is None and not Path(SLICER).exists():
         return rough("PrusaSlicer is not installed on this server.")
+    regions = []
     with tempfile.TemporaryDirectory(prefix="slice-") as tmp:
         tmp_path = Path(tmp)
-        stl = tmp_path / "part.stl"
-        lite.export(stl)
+        stls = []
+        for i, ((lite, _), it) in enumerate(zip(lites, items)):
+            w, d = lite.extents[0], lite.extents[1]
+            for k, (px, py) in enumerate(it.positions):
+                copy = lite.copy()
+                cx, cy = bx / 2 + px, by / 2 + py
+                copy.apply_translation((cx, cy, 0.0))
+                stl = tmp_path / f"part{i}-{k}.stl"
+                copy.export(stl)
+                stls.append(str(stl))
+                regions.append((cx - w / 2, cy - d / 2, cx + w / 2, cy + d / 2, i))
         cfg = tmp_path / "config.ini"
         cfg.write_text("".join(f"{k} = {v}\n" for k, v in slicer_config(p, m, s).items()))
         (tmp_path / "datadir").mkdir()
         cmd = [SLICER, "--export-gcode", "--load", str(cfg), "--datadir", str(tmp_path / "datadir"),
-               "--center", f"{p.build_mm[0] / 2:g},{p.build_mm[1] / 2:g}", "--output", str(gcode), str(stl)]
+               "--merge", "--dont-arrange", "--output", str(gcode), *stls]
         try:
-            done = subprocess.run(cmd, capture_output=True, text=True, cwd=tmp,
-                                  timeout=TIMEOUT_S if timeout_s is None else timeout_s)
+            done = subprocess.run(cmd, capture_output=True, text=True, cwd=tmp, timeout=limit)
         except subprocess.TimeoutExpired:
             gcode.unlink(missing_ok=True)
-            return rough(f"PrusaSlicer took longer than {TIMEOUT_S if timeout_s is None else timeout_s:.0f} s.")
+            return rough(f"PrusaSlicer took longer than {limit:.0f} s.")
         except OSError as exc:
             return rough(f"PrusaSlicer could not start ({exc.strerror or type(exc).__name__}).")
         if done.returncode != 0 or not gcode.exists():
             detail = (done.stderr or done.stdout or "").strip().splitlines()
             last = detail[-1][:200] if detail else f"exit code {done.returncode}"
             log.warning("PrusaSlicer failed: %s", last)
-            return rough(f"PrusaSlicer could not slice this part: {last}")
+            return rough(f"PrusaSlicer could not slice this {'plate' if len(stls) > 1 else 'part'}: {last}")
 
     raft = RAFT_LAYERS if s.adhesion == Adhesion.raft else 0
-    path = read_toolpath(gcode, m.density_g_cm3, raft_layers=raft)
+    path = read_toolpath(gcode, m.density_g_cm3, raft_layers=raft, regions=regions if len(items) > 1 else None)
     path.settings_hash = settings_hash
     if "time_s" not in path.totals or "filament_g" not in path.totals:
         return rough("PrusaSlicer did not report a time and filament total.")
@@ -145,8 +180,41 @@ def slice_part(mesh: trimesh.Trimesh, p: PrinterProfile, m: MaterialProfile, s: 
         part_g=round(max(total_g - support_g - adhesion_g, 0.0), 2), support_g=round(support_g, 2),
         adhesion_g=round(adhesion_g, 2), cost=round(total_g / 1000 * m.price_per_kg, 2), currency=currency,
         simplified=was_simplified, settings_hash=settings_hash, gcode_available=True,
+        parts=_shares(items, path.owner_grams, path.owner_time_s, total_g, path.totals["time_s"], m)
+        if len(items) > 1 else [],
     )
     return estimate, path
+
+
+def _shares(items: list[PlateItem], grams: list[float], secs: list[float], total_g: float, total_s: float,
+            m: MaterialProfile) -> list[PartEstimate]:
+    """Split the plate's totals between parts in proportion to the plastic and extrusion time each one took.
+    Skirt, brim and supports outside every footprint are shared out the same way."""
+    g_sum, t_sum = sum(grams) or 1.0, sum(secs) or 1.0
+    out = []
+    for i, it in enumerate(items):
+        g = total_g * (grams[i] if i < len(grams) else 0.0) / g_sum
+        t = total_s * (secs[i] if i < len(secs) else 0.0) / t_sum
+        out.append(PartEstimate(part_id=it.part_id, name=it.name, copies=len(it.positions), time_s=round(t, 1),
+                                filament_g=round(g, 2), cost=round(g / 1000 * m.price_per_kg, 2)))
+    return out
+
+
+def rough_plate(items: list[PlateItem], placed_parts: list[trimesh.Trimesh], p: PrinterProfile,
+                m: MaterialProfile, s: PrintSettings, reason: str, settings_hash: str = "",
+                currency: str = "USD") -> Estimate:
+    """Rough estimates of every copy, added up."""
+    each = [rough_estimate(part, p, m, s, reason, settings_hash, currency) for part in placed_parts]
+    if len(each) == 1 and len(items[0].positions) == 1:
+        return each[0]
+    n = [len(it.positions) for it in items]
+    total = each[0].model_copy()
+    for field_name in ("time_s", "filament_mm", "filament_g", "part_g", "cost"):
+        setattr(total, field_name, round(sum(getattr(e, field_name) * k for e, k in zip(each, n)), 2))
+    total.parts = [PartEstimate(part_id=it.part_id, name=it.name, copies=k, time_s=round(e.time_s * k, 1),
+                                filament_g=round(e.filament_g * k, 2), cost=round(e.cost * k, 2))
+                   for it, e, k in zip(items, each, n)] if len(items) > 1 else []
+    return total
 
 
 def rough_estimate(part: trimesh.Trimesh, p: PrinterProfile, m: MaterialProfile, s: PrintSettings, reason: str,

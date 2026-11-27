@@ -24,8 +24,8 @@
       Keep both waits for D. _Requirements: C_
 
 ## D. Several parts on one plate
-- [ ] D1. `Part` model, storage, migration of single-part jobs. _Requirements: D1, D2_
-- [ ] D2. Arrange, plate checks, per-part risks and orientations. _Requirements: D3-D6_
-- [ ] D3. Slicing the plate with per-part time and plastic. _Requirements: D7_
-- [ ] D4. API, assistant tools, parts strip, Move parts, copies. _Requirements: D2, D4, D8_
-- [ ] D5. Tests and the smoke test update.
+- [x] D1. `Part` model, storage, migration of single-part jobs. _Requirements: D1, D2_
+- [x] D2. Arrange, plate checks, per-part risks and orientations. _Requirements: D3-D6_
+- [x] D3. Slicing the plate with per-part time and plastic. _Requirements: D7_
+- [x] D4. API, assistant tools, parts strip, Move parts, copies. _Requirements: D2, D4, D8_
+- [x] D5. Tests and the smoke test update.

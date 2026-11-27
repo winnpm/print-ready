@@ -71,6 +71,11 @@ class ScaleInput(_Strict):
     user_confirmed: bool = Field(description="True only if the user asked to scale by this factor in this chat")
 
 
+class CopiesInput(_Strict):
+    part_id: str = Field(min_length=1, max_length=8, description="Part id from get_plate, e.g. 'p0'")
+    copies: int = Field(ge=1, le=50)
+
+
 # ------------------------------------------------------------- helpers ---
 
 def _r(v: Any, nd: int = 1) -> Any:
@@ -132,6 +137,16 @@ def _changed_list(before: dict[str, Any], after: dict[str, Any]) -> str:
 
 # --------------------------------------------------------------- tools ---
 
+def plate_of(job: Job) -> dict[str, Any]:
+    """The parts on the plate and the plate's own problems (overlaps, copies off the bed)."""
+    risks = job.results.risks.risks if job.results.risks else []
+    return {"parts": [{"part_id": q.part_id, "name": q.name, "copies": q.copies,
+                       "size_mm": [round(v, 1) for v in q.stats.size], "selected": q.part_id == job.selected,
+                       "moved_by_hand": sum(q.pinned)} for q in job.parts],
+            "plate_problems": [{"id": r.id, "title": r.title, "fix": r.suggestion} for r in risks
+                               if r.type.value.startswith("plate_")]}
+
+
 def snapshot(ws: Workspace, job: Job) -> dict[str, Any]:
     """The part's state as compact JSON: sent with every user message, and by get_part_overview."""
     p, m = services.profiles_for(ws, job.settings)
@@ -152,6 +167,8 @@ def snapshot(ws: Workspace, job: Job) -> dict[str, Any]:
         "risks": risks_of(job) if job.results.risks else "not checked yet",
         "estimate": estimate_of(job) or "not sliced yet",
         "status": status_of(job),
+        **({"plate": plate_of(job), "part_shown_above": job.part().name} if len(job.parts) > 1
+           or job.parts[0].copies > 1 else {}),
         "available_printer_ids": printers,
         "available_material_ids": materials,
     }
@@ -300,6 +317,31 @@ def undo_last_change(ws: Workspace, job_id: str, _: NoInput) -> ToolOutcome:
                         "next_undo": job.undo_label}, f"Undid {label}", changed=True)
 
 
+def get_plate(ws: Workspace, job_id: str, _: NoInput) -> ToolOutcome:
+    job = services.get_job(ws, job_id)
+    out = plate_of(job)
+    n = sum(q["copies"] for q in out["parts"])
+    return ToolOutcome(out, f"Looked at the plate: {len(out['parts'])} part{'s' if len(out['parts']) != 1 else ''}, "
+                            f"{n} cop{'ies' if n != 1 else 'y'}")
+
+
+def set_copies(ws: Workspace, job_id: str, inp: CopiesInput) -> ToolOutcome:
+    job = services.get_job(ws, job_id)
+    job = services.update_part(ws, job_id, inp.part_id, job.version, copies=inp.copies)
+    name = job.part(inp.part_id).name
+    return ToolOutcome({"plate": plate_of(job), "status": status_of(job)},
+                       f"Set {inp.copies} {'copy' if inp.copies == 1 else 'copies'} of {name}", changed=True)
+
+
+def arrange_plate(ws: Workspace, job_id: str, _: NoInput) -> ToolOutcome:
+    job = services.get_job(ws, job_id)
+    job = services.arrange_plate(ws, job_id, job.version)
+    out = plate_of(job)
+    return ToolOutcome({"plate": out, "status": status_of(job)},
+                       "Arranged the plate" + (": some copies still don't fit" if out["plate_problems"] else ""),
+                       changed=True)
+
+
 # ------------------------------------------------------------ registry ---
 
 @dataclass(frozen=True)
@@ -343,6 +385,12 @@ TOOLS = [
          "measure the plastic, time and cost saved. Does not change anything.", NoInput, find_material_savings),
     Tool("apply_material_savings", "Apply the savings found by find_material_savings. Only after the user agrees.",
          NoInput, apply_material_savings),
+    Tool("get_plate", "The parts on the plate (ids, names, copies, sizes) and plate problems such as overlapping "
+         "copies or copies off the bed. Settings are shared by every part.", NoInput, get_plate),
+    Tool("set_copies", "Set how many copies of a part to print on this plate (1 to 50), then arrange the plate.",
+         CopiesInput, set_copies),
+    Tool("arrange_plate", "Space every copy out on the bed again, including copies the user moved by hand. Only "
+         "when the user asks, or to fix copies that overlap.", NoInput, arrange_plate),
     Tool("undo_last_change", "Take back the most recent change to the part (by the user or by you), when the user "
          "asks to undo or go back.", NoInput, undo_last_change),
 ]

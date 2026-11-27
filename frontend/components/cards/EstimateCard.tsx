@@ -41,6 +41,24 @@ export function EstimateCard({ job, busy, gcodeHref, onSlice, onPreview }: {
             <div><dt>Skirt, brim or raft</dt><dd>{grams(est.adhesion_g)}</dd></div>
             <div><dt>Filament length</dt><dd>{metres(est.filament_mm)}</dd></div>
           </dl>
+          {(est.parts?.length ?? 0) > 1 && (
+            <table className="part-shares">
+              <caption className="small">Each part&apos;s share (all its copies)</caption>
+              <thead><tr><th scope="col">Part</th><th scope="col">Time</th><th scope="col">Plastic</th><th scope="col">Cost</th></tr></thead>
+              <tbody>
+                {est.parts!.map((p) => (
+                  <tr key={p.part_id}>
+                    <th scope="row">{p.name}{p.copies > 1 ? ` ×${p.copies}` : ""}</th>
+                    <td>{duration(p.time_s)}</td><td>{grams(p.filament_g)}</td><td>{money(p.cost, est.currency)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+          {(est.parts?.length ?? 0) > 1 && (
+            <p className="muted small">The plate prints in one go. Shares split its time and plastic by the moves
+              each part takes, so they are approximate.</p>
+          )}
           {est.simplified && <p className="muted small">Sliced from a simplified copy of this detailed model.</p>}
           <p className="note">{est.note}</p>
           {!stale && est.gcode_available && (

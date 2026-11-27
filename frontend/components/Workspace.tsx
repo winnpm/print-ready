@@ -13,11 +13,13 @@ import { SettingsCard } from "@/components/cards/SettingsCard";
 import { DropZone } from "@/components/DropZone";
 import { IntakePanel } from "@/components/IntakePanel";
 import { PartsList } from "@/components/PartsList";
+import { PlateBar } from "@/components/PlateBar";
 import { KindLegend, LayerSlider } from "@/components/viewer/PreviewControls";
-import type { ViewMode } from "@/components/viewer/Viewer";
+import type { ViewMode, ViewPart } from "@/components/viewer/Viewer";
 import * as api from "@/lib/api";
 import { size as fmtSize } from "@/lib/format";
 import { decodeMesh, type ViewMesh } from "@/lib/mesh";
+import { plateWords } from "@/lib/plate";
 import { decodeToolpath, type DecodedToolpath } from "@/lib/toolpath";
 import type {
   Job, JobSummary, MaterialProfile, OrientationCandidate, PartContext, PrinterProfile, PrintSettings, Profiles, Sample,
@@ -34,7 +36,8 @@ const MODES: [ViewMode, string][] = [["solid", "Solid"], ["see_through", "See-th
 export default function Workspace() {
   const [jobs, setJobs] = useState<JobSummary[]>([]);
   const [job, setJob] = useState<Job | null>(null);
-  const [mesh, setMesh] = useState<{ key: string; data: ViewMesh } | null>(null);
+  const [meshes, setMeshes] = useState<Map<string, ViewMesh>>(new Map());
+  const [moveMode, setMoveMode] = useState(false);
   const [profiles, setProfiles] = useState<Profiles | null>(null);
   const [samples, setSamples] = useState<Sample[]>([]);
   const [orient, setOrient] = useState<OrientationCandidate[] | null>(null);
@@ -112,15 +115,26 @@ export default function Workspace() {
     return () => window.removeEventListener("keydown", onKey);
   }, [undoLast]);
 
-  // The viewer mesh: load again only when the part or its geometry changes (for example after scaling).
-  const meshKey = job ? `${job.job_id}:${job.model_key}` : null;
+  // The viewer meshes, one per part: load again only when a part's geometry changes (for example after scaling).
+  const meshKeys = useMemo(() => (job ? job.parts.map((p) => `${job.job_id}:${p.part_id}:${p.model_key}`) : []), [job]);
   useEffect(() => {
-    if (!job || !meshKey || mesh?.key === meshKey) return;
+    if (!job) return;
+    const missing = job.parts.filter((p) => !meshes.has(`${job.job_id}:${p.part_id}:${p.model_key}`));
+    const wanted = new Set(meshKeys);
+    if ([...meshes.keys()].some((k) => !wanted.has(k))) {
+      setMeshes((old) => new Map([...old].filter(([k]) => wanted.has(k))));
+    }
+    if (!missing.length) return;
     let gone = false;
-    api.meshData(job.job_id).then((buf) => { if (!gone) setMesh({ key: meshKey, data: decodeMesh(buf) }); })
+    Promise.all(missing.map(async (p) => [`${job.job_id}:${p.part_id}:${p.model_key}`,
+                                           decodeMesh(await api.partMeshData(job.job_id, p.part_id))] as const))
+      .then((loaded) => { if (!gone) setMeshes((old) => new Map([...old, ...loaded])); })
       .catch((e) => !gone && setError(e instanceof Error ? e.message : String(e)));
     return () => { gone = true; };
-  }, [job, meshKey, mesh?.key]);
+  }, [job, meshKeys, meshes]);
+  const viewParts: ViewPart[] = useMemo(() => (job ? job.parts.map((p) => ({
+    part: p, mesh: meshes.get(`${job.job_id}:${p.part_id}:${p.model_key}`) ?? null,
+  })) : []), [job, meshes]);
 
   // The print preview: load when a fresh slice exists.
   const tpHash = job && !job.stale.includes("toolpath") ? job.results.toolpath_hash : "";
@@ -151,6 +165,7 @@ export default function Workspace() {
     setMode("solid");
     setOrient(null);
     setHidden(new Set());
+    setMoveMode(false);
     setFit((n) => n + 1);
   };
 
@@ -232,10 +247,38 @@ export default function Workspace() {
   });
   const remove = (id: string) => run("Deleting…", async () => {
     await api.deleteJob(id);
-    if (id === job?.job_id) { setJob(null); setMesh(null); setToolpath(null); }
+    if (id === job?.job_id) { setJob(null); setToolpath(null); }
     await refreshList();
   });
-  const newPart = () => { setJob(null); setMesh(null); setToolpath(null); setIntake(false); setError(null); };
+  const newPart = () => { setJob(null); setToolpath(null); setIntake(false); setError(null); };
+
+  // ------------------------------------------------------------ the plate ---
+  /** A plate change: the part the cards act on may change, so drop what was shown for the old one. */
+  const plateChange = (label: string, step: () => Promise<Job>) => job && run(label, async () => {
+    const before = job.selected;
+    const j = await step();
+    applyJob(j);
+    if (j.selected !== before) { setOrient(null); setSelected(null); }
+  });
+  const selectPart = (partId: string) => job && partId !== job.selected &&
+    plateChange("Selecting the part…", () => api.selectPart(job, partId));
+  const moveCopy = (partId: string, index: number, x: number, y: number) =>
+    job ? run("Moving the copy and checking the plate…", async () => applyJob(await api.moveCopy(job, partId, index, x, y)))
+        : undefined;
+  const plate = job && (
+    <PlateBar job={job} samples={samples} busy={!!busy} moveMode={moveMode} onMoveMode={setMoveMode}
+              onSelect={selectPart}
+              onCopies={(pid, n) => plateChange("Arranging the copies and checking the plate…", () => api.updatePart(job, pid, { copies: n }))}
+              onRename={(pid, name) => plateChange("Renaming…", () => api.updatePart(job, pid, { name }))}
+              onRemove={(pid) => plateChange("Removing the part…", () => api.removePart(job, pid))}
+              onAddFile={(f) => plateChange("Adding the part and checking it…", () => api.addPartFile(job, f))}
+              onAddSample={(f) => plateChange("Adding the sample and checking it…", () => api.addSamplePart(job, f))}
+              onArrange={() => plateChange("Arranging the plate…", () => api.arrangePlate(job))}
+              onNudge={(pid, k, dx, dy) => {
+                const at = job.parts.find((p) => p.part_id === pid)?.positions[k];
+                if (at) void moveCopy(pid, k, at[0] + dx, at[1] + dy);
+              }} />
+  );
 
   // ------------------------------------------------------------- derived ---
   const risks = useMemo(() => job?.results.risks?.risks ?? [], [job]);
@@ -243,8 +286,8 @@ export default function Workspace() {
   const printer = profiles?.printers.find((p) => p.id === job?.settings.printer_id);
   const bed: Vec3 = printer?.build_mm ?? [220, 220, 250];
   const label = job
-    ? `3D view of ${job.name}, ${fmtSize(job.stats.size)}, on the ${printer?.name ?? "printer"} bed. ` +
-      `${risks.length} problems coloured on the part.`
+    ? `3D view of ${job.name} (${plateWords(job)}), on the ${printer?.name ?? "printer"} bed. ` +
+      `${risks.length} problems coloured on the ${job.parts.length > 1 ? "parts" : "part"}.`
     : "3D view";
 
   return (
@@ -270,7 +313,9 @@ export default function Workspace() {
             <>
               <div className="viewer-bar">
                 <h1 className="part-title">{job.name}</h1>
-                <span className="muted small">{fmtSize(job.stats.size)}</span>
+                <span className="muted small">
+                  {job.parts.length > 1 || job.parts[0].copies > 1 ? plateWords(job) : fmtSize(job.stats.size)}
+                </span>
                 <div className="modes" role="group" aria-label="View">
                   {MODES.map(([m, l]) => (
                     <button key={m} type="button" aria-pressed={mode === m} onClick={() => setMode(m)}
@@ -288,14 +333,18 @@ export default function Workspace() {
                   ↶ Undo{job.undo_label ? `: ${job.undo_label.length > 28 ? `${job.undo_label.slice(0, 27)}…` : job.undo_label}` : ""}
                 </button>
               </div>
-              <Viewer mesh={mesh?.key === meshKey ? mesh.data : null} rotation={job.settings.rotation} bed={bed}
+              {plate}
+              <Viewer parts={viewParts} selectedPart={job.selected} moveMode={moveMode} onMove={moveCopy}
+                      onPick={(pid) => { if (!moveMode) void selectPart(pid); }} bed={bed}
                       risks={risks} selectedRisk={selectedRisk} mode={mode} toolpath={toolpath?.data ?? null}
                       layer={layer} hiddenKinds={hidden} fitSignal={fit} label={label}
                       cutPlane={cutOpen && mode !== "preview" ? cutPlane : null} />
               {cutOpen && (
                 <CutPanel job={job} busy={!!busy} onPlane={setCutPlane} onClose={() => setCutOpen(false)}
                           onCut={(plane, keep) => run("Cutting the part and checking again…", async () => {
-                            applyJob(await api.cutPart(job, plane.axis, plane.position, keep));
+                            const j = await api.cutPart(job, plane.axis, plane.position, keep);
+                            applyJob(j);
+                            if (j.selected !== job.selected) setOrient(null);
                             setSelected(null);
                             setFit((n) => n + 1);
                           })} />

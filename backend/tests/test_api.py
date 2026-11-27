@@ -319,7 +319,7 @@ def test_downloads_before_slicing_are_404(client):
 
 def test_slow_step_keeps_a_change_made_meanwhile(client, monkeypatch):
     job = job_of(client)
-    real = services.slice_part
+    real = services.slice_plate
 
     def slow_slice(*args, **kwargs):
         # While "slicing", the user changes the infill in another tab.
@@ -328,7 +328,7 @@ def test_slow_step_keeps_a_change_made_meanwhile(client, monkeypatch):
                      json={"version": current["version"], "changes": {"infill_percent": 50}})
         return real(*args, **kwargs)
 
-    monkeypatch.setattr(services, "slice_part", slow_slice)
+    monkeypatch.setattr(services, "slice_plate", slow_slice)
     after = client.post(f"/api/jobs/{job['job_id']}/slice").json()
     assert after["settings"]["infill_percent"] == 50       # the change was kept
     assert after["results"]["estimate"] is not None

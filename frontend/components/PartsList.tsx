@@ -42,6 +42,7 @@ export function PartsList({ jobs, currentId, onOpen, onNew, onRename, onDelete }
                 {j.worst === "critical" || j.worst === "warning" ? <SeverityIcon severity={j.worst} />
                   : <span className={`dot ${j.worst}`} aria-hidden="true" />}
                 <span className="part-name">{j.name}</span>
+                {(j.parts ?? 1) > 1 && <span className="tag" title="Parts on this plate">{j.parts} parts</span>}
                 <span className="sr-only">, {WORST_WORD[j.worst]}{j.ready ? ", ready to print" : ""}</span>
                 {j.ready && <span className="tag ok" aria-hidden="true">Ready</span>}
               </button>

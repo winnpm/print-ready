@@ -113,7 +113,7 @@ def test_cut_messages(client):
     job = job_of(client)
     r = post_cut(client, job, "z", 50, "lower")
     assert r.status_code == 400 and "between" in r.json()["detail"]
-    r = post_cut(client, job, "z", 10, "both")
-    assert r.status_code == 400 and "several parts" in r.json()["detail"]
+    r = post_cut(client, job, "z", 10, "sideways")
+    assert r.status_code == 422
     r = post_cut(client, {"job_id": job["job_id"], "version": 99}, "z", 10, "lower")
     assert r.status_code == 409

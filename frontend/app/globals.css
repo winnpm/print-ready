@@ -137,6 +137,31 @@ select, input[type="text"], input[type="number"], input:not([type]) {
 
 /* --------------------------------------------------------------- viewer --- */
 .viewer-bar { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; }
+
+/* The parts on the plate */
+.plate-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.8rem; }
+.plate-bar > p { flex-basis: 100%; margin: 0; }
+.plate-parts { display: flex; flex-wrap: wrap; gap: 0.4rem; list-style: none; margin: 0; padding: 0; }
+.plate-part { display: flex; align-items: center; gap: 0.25rem; border: 1px solid var(--line); border-radius: 6px;
+              padding: 0.15rem 0.3rem; background: var(--panel); }
+.plate-part.current { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.plate-pick { border: none; background: none; padding: 0.15rem 0.3rem; max-width: 14em; overflow: hidden;
+              text-overflow: ellipsis; white-space: nowrap; }
+.plate-part.current .plate-pick { font-weight: 600; color: var(--accent); }
+.plate-part .copies { display: flex; align-items: center; gap: 0.15rem; color: var(--muted); }
+.plate-part .copies input { width: 3.4em; }
+.plate-part form input { width: 10em; }
+.nudge { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem; flex-basis: 100%; }
+.nudge button.icon { border: 1px solid var(--line); min-width: 2em; }
+.plate-pick[aria-pressed="true"], .plate-pick[aria-pressed="true"]:hover { background: none; color: var(--accent); }
+.plate-actions select { width: auto; }
+.part-open .tag { white-space: nowrap; }
+.plate-actions { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; }
+.part-shares { width: 100%; border-collapse: collapse; margin: 0.6rem 0 0.3rem; font-size: 0.9rem; }
+.part-shares caption { text-align: left; color: var(--muted); padding-bottom: 0.2rem; }
+.part-shares th, .part-shares td { text-align: right; padding: 0.15rem 0.3rem; border-top: 1px solid var(--line);
+                                   font-variant-numeric: tabular-nums; }
+.part-shares th[scope="row"], .part-shares thead th:first-child { text-align: left; font-weight: normal; }
 .part-title { font-size: 1.15rem; }
 .modes { display: inline-flex; gap: 0; margin-left: auto; }
 .modes button { border-radius: 0; margin-left: -1px; }
