@@ -1,19 +1,22 @@
 #!/usr/bin/env bash
 # Copy PrintReady to the server, build, restart, and check it (spec 09).
 #   deploy/deploy.sh <server IP or name> [path to the SSH key]
-# Keeps job data and certificates (Docker volumes). Needs .env.production (see deploy/env.production.example).
+# Keeps job data and certificates (Docker volumes). Needs .env.production, at the top of the repo or in deploy/
+# (see deploy/env.production.example).
 set -euo pipefail
 host="${1:?Usage: deploy/deploy.sh <server IP> [ssh key]}"
 key="${2:-}"
 cd "$(dirname "$0")/.."
 
-if [ ! -f .env.production ]; then
+env_file=.env.production
+[ -f "$env_file" ] || env_file=deploy/.env.production
+if [ ! -f "$env_file" ]; then
   echo "Make .env.production from deploy/env.production.example first." >&2
   exit 1
 fi
-site="$(grep -E '^SITE_ADDRESS=' .env.production | cut -d= -f2- | tr -d '[:space:]')"
+site="$(grep -E '^SITE_ADDRESS=' "$env_file" | cut -d= -f2- | tr -d '[:space:]')"
 if [ -z "$site" ]; then
-  echo "Set SITE_ADDRESS in .env.production." >&2
+  echo "Set SITE_ADDRESS in ${env_file}." >&2
   exit 1
 fi
 
@@ -31,7 +34,7 @@ rsync -az --delete -e "${ssh_cmd[*]}" \
   --exclude backend/data --exclude frontend/e2e/results --exclude frontend/e2e/screens --exclude .DS_Store \
   ./ "${remote}:/opt/printready/"
 # The settings, readable by the owner only. Never printed.
-rsync -a --chmod=F600 -e "${ssh_cmd[*]}" .env.production "${remote}:/opt/printready/.env"
+rsync -a --chmod=F600 -e "${ssh_cmd[*]}" "$env_file" "${remote}:/opt/printready/.env"
 
 echo "Building and restarting (the first build takes several minutes)…"
 "${ssh_cmd[@]}" "$remote" 'cd /opt/printready \
