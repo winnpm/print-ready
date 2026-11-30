@@ -149,10 +149,16 @@ export default function Workspace() {
       const data = decodeToolpath(buf);
       setToolpath({ hash: `${job.job_id}:${tpHash}`, data });
       setLayer(Math.max(0, data.header.layers.z.length - 1));
-    }).catch(() => !gone && setToolpath(null));
+    }).catch((e) => {
+      if (gone) return;
+      setToolpath(null);
+      setMode((m) => (m === "preview" ? "solid" : m));
+      setError(`Couldn't load the print preview: ${e instanceof Error ? e.message : String(e)}`);
+    });
     return () => { gone = true; };
   }, [job, tpHash, toolpath?.hash]);
-  useEffect(() => { if (mode === "preview" && !toolpath) setMode("solid"); }, [mode, toolpath]);
+  // Leave the preview only when there is no fresh slice. While its toolpath is still downloading, stay and say so.
+  useEffect(() => { if (mode === "preview" && !tpHash) setMode("solid"); }, [mode, tpHash]);
 
   useEffect(() => {
     if (!job?.results.estimate?.gcode_available) { setGcodeHref(null); return; }
@@ -321,8 +327,8 @@ export default function Workspace() {
                 <div className="modes" role="group" aria-label="View">
                   {MODES.map(([m, l]) => (
                     <button key={m} type="button" aria-pressed={mode === m} onClick={() => setMode(m)}
-                            disabled={m === "preview" && !toolpath}
-                            title={m === "preview" && !toolpath ? "Slice the part first" : undefined}>{l}</button>
+                            disabled={m === "preview" && !tpHash}
+                            title={m === "preview" && !tpHash ? "Slice the part first" : undefined}>{l}</button>
                   ))}
                 </div>
                 <button type="button" onClick={() => setFit((n) => n + 1)}>Fit to view</button>
@@ -350,6 +356,9 @@ export default function Workspace() {
                             setSelected(null);
                             setFit((n) => n + 1);
                           })} />
+              )}
+              {mode === "preview" && !toolpath && (
+                <p className="muted small" role="status">Loading the print preview…</p>
               )}
               {mode === "preview" && toolpath && (
                 <div className="preview-controls">

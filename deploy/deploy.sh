@@ -34,7 +34,8 @@ rsync -az --delete -e "${ssh_cmd[*]}" \
   --exclude backend/data --exclude frontend/e2e/results --exclude frontend/e2e/screens --exclude .DS_Store \
   ./ "${remote}:/opt/printready/"
 # The settings, readable by the owner only. Never printed.
-rsync -a --chmod=F600 -e "${ssh_cmd[*]}" "$env_file" "${remote}:/opt/printready/.env"
+# (Through ssh rather than rsync --chmod, which the rsync that ships with macOS lacks.)
+"${ssh_cmd[@]}" "$remote" 'umask 077 && cat > /opt/printready/.env' < "$env_file"
 
 echo "Building and restarting (the first build takes several minutes)…"
 "${ssh_cmd[@]}" "$remote" 'cd /opt/printready \
