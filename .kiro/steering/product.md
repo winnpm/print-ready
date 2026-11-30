@@ -26,3 +26,9 @@ a slicer. Never assume they know slicer words.
 It joins pieces that do not usually meet: CAD files (STEP via OpenCascade), mesh geometry, a real slicer
 run headless, a WebGL viewer, an AI agent that calls the same services as the REST API, and an MCP server
 that lets an AI IDE inspect a part.
+
+## Hosting
+Live at https://52-65-186-49.sslip.io: one t3.small in ap-southeast-2 (Sydney), behind Caddy, from
+`docker-compose.prod.yml`. It must stay up until judging ends on Jan 29 2027. Redeploy with
+`deploy/deploy.sh 52.65.186.49 ~/.ssh/printready.pem`; settings are in `deploy/.env.production` (git-ignored).
+

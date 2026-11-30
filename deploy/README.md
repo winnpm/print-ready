@@ -72,6 +72,14 @@ running on your Mac for the tests.
 
 To redeploy after a change, run the same command. Job data and the certificate are kept.
 
+### If something was missed at launch
+- **The user data was added after the first boot:** cloud-init runs it only once, so it never ran. Run it by hand:
+  `scp deploy/first-boot.sh ubuntu@<ip>:/tmp/ && ssh ubuntu@<ip> sudo bash /tmp/first-boot.sh`
+- **The disk is 8 GiB instead of 20:** in **EC2 → Volumes → Modify volume**, set it to 20, then on the server run
+  `sudo growpart /dev/nvme0n1 1 && sudo resize2fs /dev/nvme0n1p1` and run `first-boot.sh` again to add the swap.
+- **The site times out from outside:** the security group is missing the HTTP or HTTPS rule. Caddy retries the
+  certificate by itself within a few minutes of the rule being added.
+
 ## 8. Useful commands
 ```sh
 ssh -i ~/.ssh/printready.pem ubuntu@3.91.12.34
