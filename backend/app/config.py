@@ -14,6 +14,7 @@ class Settings:
     anthropic_api_key: str
     claude_model: str
     samples_dir: Path
+    max_triangles: int
 
 
 def load_settings() -> Settings:
@@ -24,4 +25,6 @@ def load_settings() -> Settings:
         anthropic_api_key=os.environ.get("ANTHROPIC_API_KEY", "").strip(),
         claude_model=os.environ.get("CLAUDE_MODEL", "claude-haiku-5-5"),
         samples_dir=Path(os.environ.get("SAMPLES_DIR", "/srv/samples")),
+        # Memory grows with triangles, not file size. 0 = no cap (development).
+        max_triangles=int(float(os.environ.get("MAX_TRIANGLES", "0"))),
     )

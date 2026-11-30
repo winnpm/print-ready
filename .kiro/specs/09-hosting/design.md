@@ -13,8 +13,12 @@ from launch (about Nov 30) to Jan 29 2027: about 62 days, or 1,490 hours.
 Prices are the on-demand rates at the time of writing. The guide says to check them in the console before launch.
 t3.small with a 1.7 GB peak means swap may get used on big models. To keep that rare:
 - `HEAVY_JOBS=1`: one upload check, slice or saver run at a time on the whole server.
-- `MAX_UPLOAD_MB=15` (about 300k triangles as binary STL, the size measured at 1.7 GB peak). The samples are far
-  smaller, and judges mostly use them.
+- `MAX_TRIANGLES=400000`: memory grows with triangles, not file size (a zipped 3MF holds far more per MB than an
+  ASCII STL), so detail is capped by triangle count. It is read from the file before parsing where the format allows
+  (binary and ASCII STL, OBJ, and a 3MF's unzipped size, which also stops zip bombs) and checked on every result.
+  `MAX_UPLOAD_MB=30` then only has to leave room for bulky formats.
+- Measured on the live t3.small at 396,896 triangles: upload and check 24 s, slicing 2 copies 45 s, material saver
+  50 s; peak 1.4 GB memory plus 1.9 GB swap, no restart. A model over the cap gets a plain "simplify it" message.
 - The CPU credit mode is standard: when CPU credits run out, the instance slows to its baseline instead of billing
   for surplus credits.
 

@@ -103,4 +103,4 @@ def _invalid(_: Request, exc: RequestValidationError) -> JSONResponse:
 def health() -> dict[str, object]:
     from .planning.slicer import SLICER
     return {"ok": True, "assistant": bool(settings.anthropic_api_key), "slicer": shutil.which(SLICER) is not None,
-            "max_upload_mb": round(settings.max_upload_bytes / 1_048_576)}
+            "max_upload_mb": round(settings.max_upload_bytes / 1_048_576), "max_triangles": settings.max_triangles}

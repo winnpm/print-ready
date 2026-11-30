@@ -13,7 +13,7 @@ from pathlib import PurePath
 import numpy as np
 import trimesh
 
-from .errors import CorruptFile, EmptyModel, TooLarge, UnsupportedFormat
+from .errors import CorruptFile, EmptyModel, TooDetailed, TooLarge, UnsupportedFormat
 
 # Canonical format names. ".stp" is an alias for "step".
 SUPPORTED_FORMATS = ("stl", "3mf", "obj", "step")
@@ -24,6 +24,10 @@ DEFAULT_MAX_BYTES = 100 * 1024 * 1024
 # STEP tessellation quality: how far the mesh may stray from the true surface.
 STEP_LINEAR_DEFLECTION_MM = 0.05
 STEP_ANGULAR_DEFLECTION_RAD = 0.3
+
+# A 3MF is zipped XML, about 80 bytes per triangle unzipped. Refuse archives that would unzip to more than this per
+# allowed triangle before reading them (this also stops zip bombs).
+UNZIPPED_BYTES_PER_TRIANGLE = 250
 
 
 @dataclass
@@ -44,7 +48,17 @@ def file_format(filename: str) -> str:
     return fmt
 
 
-def load_model(filename: str, data: bytes, max_bytes: int = DEFAULT_MAX_BYTES) -> LoadedModel:
+def too_detailed(count: int, limit: int, exact: bool = True) -> TooDetailed:
+    has = f"has {count:,} triangles, and this server" if exact else "has more triangles than this server"
+    return TooDetailed(
+        f"This model {has} checks models of up to {limit:,} triangles. Simplify it (for example with Decimate in "
+        "Blender, or your slicer's simplify tool) and upload it again.")
+
+
+def load_model(filename: str, data: bytes, max_bytes: int = DEFAULT_MAX_BYTES,
+               max_triangles: int | None = None) -> LoadedModel:
+    """Read a model. `max_triangles` caps the detail: checked from the file before parsing where the format allows
+    (binary and ASCII STL, OBJ, 3MF), and on the result for every format."""
     fmt = file_format(filename)
     if len(data) > max_bytes:
         raise TooLarge(
@@ -53,9 +67,13 @@ def load_model(filename: str, data: bytes, max_bytes: int = DEFAULT_MAX_BYTES) -
     if not data:
         raise EmptyModel("The file is empty.")
     _check_content(fmt, data)
+    if max_triangles:
+        _check_detail(fmt, data, max_triangles)
     mesh = _read_step(data) if fmt == "step" else _read_mesh(fmt, data)
     if mesh is None or len(mesh.faces) == 0:
         raise EmptyModel("The file loaded but contains no surfaces to print.")
+    if max_triangles and len(mesh.faces) > max_triangles:
+        raise too_detailed(len(mesh.faces), max_triangles)
     return LoadedModel(mesh=mesh, source_format=fmt, units_known=(fmt == "step"))
 
 
@@ -82,6 +100,23 @@ def _check_content(fmt: str, data: bytes) -> None:
     if fmt == "step":
         if b"ISO-10303-21" not in data[:512]:
             raise wrong
+
+
+def _check_detail(fmt: str, data: bytes, limit: int) -> None:
+    """Refuse a file with too many triangles before parsing it, where the count can be read cheaply."""
+    if fmt == "stl":
+        count = struct.unpack("<I", data[80:84])[0] if _is_binary_stl(data) else data.count(b"endfacet")
+        if count > limit:
+            raise too_detailed(count, limit)
+    elif fmt == "obj":
+        count = len(re.findall(rb"(?m)^\s*f\s", data))  # each face is at least one triangle
+        if count > limit:
+            raise too_detailed(count, limit, exact=False)
+    elif fmt == "3mf":
+        with zipfile.ZipFile(io.BytesIO(data)) as zf:
+            unzipped = sum(i.file_size for i in zf.infolist())
+        if unzipped > limit * UNZIPPED_BYTES_PER_TRIANGLE:
+            raise too_detailed(0, limit, exact=False)
 
 
 def _is_binary_stl(data: bytes) -> bool:

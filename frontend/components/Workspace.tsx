@@ -40,7 +40,7 @@ export default function Workspace() {
   const [moveMode, setMoveMode] = useState(false);
   const [profiles, setProfiles] = useState<Profiles | null>(null);
   const [samples, setSamples] = useState<Sample[]>([]);
-  const [maxMb, setMaxMb] = useState<number | null>(null);
+  const [limits, setLimits] = useState<{ mb: number; triangles: number } | null>(null);
   const [orient, setOrient] = useState<OrientationCandidate[] | null>(null);
   const [toolpath, setToolpath] = useState<{ hash: string; data: DecodedToolpath } | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
@@ -85,7 +85,7 @@ export default function Workspace() {
       setProfiles(prof);
       setSamples(smp);
     });
-    api.getHealth().then((h) => setMaxMb(h.max_upload_mb)).catch(() => undefined);
+    api.getHealth().then((h) => setLimits({ mb: h.max_upload_mb, triangles: h.max_triangles })).catch(() => undefined);
   }, [run]);
 
   // Escape clears the selected risk.
@@ -316,7 +316,7 @@ export default function Workspace() {
                    onRename={rename} onDelete={remove} />
         <main className="centre">
           {!job ? (
-            <DropZone samples={samples} maxMb={maxMb} busy={busy} progress={progress} error={error} onFile={onFile} onSample={onSample} />
+            <DropZone samples={samples} maxMb={limits?.mb ?? null} maxTriangles={limits?.triangles} busy={busy} progress={progress} error={error} onFile={onFile} onSample={onSample} />
           ) : (
             <>
               <div className="viewer-bar">

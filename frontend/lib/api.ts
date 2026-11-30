@@ -178,7 +178,11 @@ export async function gcodeUrl(id: string): Promise<string> {
   return `${API_URL}/api/jobs/${id}/gcode?token=${encodeURIComponent(await workspaceToken())}`;
 }
 
-export interface Health { ok: boolean; assistant: boolean; slicer: boolean; max_upload_mb: number }
+export interface Health {
+  ok: boolean; assistant: boolean; slicer: boolean; max_upload_mb: number;
+  /** 0 when there is no cap */
+  max_triangles: number;
+}
 export const getHealth = () => json<Health>("/api/health");
 export const listSamples = () => json<Sample[]>("/api/samples");
 export const uploadSample = (file: string) => json<Job>("/api/jobs/sample", { method: "POST", json: { file } });

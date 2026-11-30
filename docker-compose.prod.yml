@@ -19,7 +19,7 @@ services:
       - "${HTTPS_PORT:-443}:443/udp"
     environment:
       SITE_ADDRESS: ${SITE_ADDRESS:?Set SITE_ADDRESS in .env, e.g. 3-91-12-34.sslip.io}
-      PROXY_MAX_BODY: ${PROXY_MAX_BODY:-40MB}
+      PROXY_MAX_BODY: ${PROXY_MAX_BODY:-70MB}
     volumes:
       - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
@@ -40,7 +40,8 @@ services:
     environment:
       TRUST_PROXY: "1"
       CORS_ORIGINS: ""
-      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-15}
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-30}
+      MAX_TRIANGLES: ${MAX_TRIANGLES:-400000}
       HEAVY_JOBS: ${HEAVY_JOBS:-1}
       HEAVY_WAIT_S: ${HEAVY_WAIT_S:-90}
     volumes:

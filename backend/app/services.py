@@ -175,7 +175,7 @@ def upload(ws: Workspace, filename: str, data: bytes) -> Job:
     if len(db.job_ids(ws.id)) >= JOBS_PER_WORKSPACE:
         raise Conflict(f"You have {JOBS_PER_WORKSPACE} parts, the most a workspace can hold. Delete one first.")
     limiter.hit(f"upload:{ws.id}", UPLOADS_PER_WORKSPACE_HOUR, "uploads")
-    model = load_model(filename, data, SETTINGS.max_upload_bytes)  # GeometryError -> 400 / 413
+    model = load_model(filename, data, SETTINGS.max_upload_bytes, SETTINGS.max_triangles or None)  # GeometryError -> 400 / 413
     fixed, report = repair(model.mesh)
     job_id = store.new_id()
     printer_id = prof.GENERIC_PRINTER
@@ -675,7 +675,7 @@ def add_part(ws: Workspace, job_id: str, filename: str, data: bytes, version: in
     if len(job.parts) >= MAX_PARTS:
         raise BadRequest(f"A plate holds up to {MAX_PARTS} parts. Remove one first, or start a new job.")
     limiter.hit(f"upload:{ws.id}", UPLOADS_PER_WORKSPACE_HOUR, "uploads")
-    model = load_model(filename, data, SETTINGS.max_upload_bytes)  # GeometryError -> 400 / 413
+    model = load_model(filename, data, SETTINGS.max_upload_bytes, SETTINGS.max_triangles or None)  # GeometryError -> 400 / 413
     fixed, report = repair(model.mesh)
     before = _setup(job)
     stats = measure(fixed)

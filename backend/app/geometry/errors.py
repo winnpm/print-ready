@@ -22,6 +22,10 @@ class TooLarge(GeometryError):
     pass
 
 
+class TooDetailed(TooLarge):
+    """More triangles than this server checks (memory grows with the triangle count, not the file size)."""
+
+
 class BadRotation(GeometryError):
     pass
 
