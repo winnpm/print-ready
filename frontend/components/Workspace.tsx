@@ -301,7 +301,15 @@ export default function Workspace() {
   return (
     <div className="app">
       <header className="topbar">
-        <span className="logo">PrintReady</span>
+        <span className="logo">
+          <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 6c-1-2.5 0-4 2-4.5" stroke="#6fdc8c" strokeWidth="2" fill="none" strokeLinecap="round" />
+            <ellipse cx="12" cy="14" rx="10" ry="8" fill="#ff8a1f" />
+            <path d="M7 12l2.2-2.6L11 12zM13 12l1.8-2.6L17 12zM7.5 16.5q4.5 3 9 0l-1.5.4-1.2-.9-1.2.9h-1.2l-1.2-.9-1.2.9z"
+                  fill="#1a0f00" />
+          </svg>
+          PrintReady
+        </span>
         <span className="tagline">Will your 3D model print? Find out before you waste plastic.</span>
         <span className="status-line" aria-live="polite">{busy && job ? busy : ""}</span>
       </header>

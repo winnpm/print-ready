@@ -15,8 +15,9 @@ describe("severity", () => {
     expect(SEVERITY.critical.icon).toBe("octagon");
     expect(SEVERITY.warning.icon).toBe("triangle");
     expect(SEVERITY.info.icon).toBe("circle");
+    const panel = luminance("#1d1628"); // the dark theme's card background
     for (const s of Object.values(SEVERITY)) {
-      expect(1.05 / (luminance(s.colour) + 0.05)).toBeGreaterThanOrEqual(4.5);
+      expect((luminance(s.colour) + 0.05) / (panel + 0.05)).toBeGreaterThanOrEqual(4.5);
     }
   });
 });

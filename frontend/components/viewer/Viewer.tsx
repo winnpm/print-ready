@@ -18,11 +18,11 @@ THREE.Object3D.DEFAULT_UP.set(0, 0, 1);
 
 export type ViewMode = "solid" | "see_through" | "preview";
 
-const BASE = new THREE.Color("#b9c3cd");
-const DIM = new THREE.Color("#dde2e7");
+const BASE = new THREE.Color("#d9cfe6"); // bone
+const DIM = new THREE.Color("#5a4f6b");
 const SEV_COLOURS: Record<Severity, THREE.Color> = {
   critical: new THREE.Color("#e03131"),
-  warning: new THREE.Color("#f59f00"),
+  warning: new THREE.Color("#ffd43b"),
   info: new THREE.Color("#4dabf7"),
 };
 const BY_RANK = [BASE, SEV_COLOURS.info, SEV_COLOURS.warning, SEV_COLOURS.critical];
@@ -58,8 +58,8 @@ export default function Viewer(props: ViewerProps) {
     <div className="viewer-canvas" role="img" aria-label={props.label}>
       <Canvas frameloop="demand" dpr={[1, 2]} camera={{ fov: 40, near: 1, far: 5000, position: [250, -350, 250] }}
               gl={{ antialias: true, preserveDrawingBuffer: false }}>
-        <color attach="background" args={["#f4f6f8"]} />
-        <hemisphereLight args={["#ffffff", "#c9d0d8", 1.2]} />
+        <color attach="background" args={["#171021"]} />
+        <hemisphereLight args={["#fff1e0", "#3a2e4c", 1.2]} />
         <directionalLight position={[150, -200, 300]} intensity={1.5} />
         <directionalLight position={[-200, 150, 120]} intensity={0.45} />
         {/* Overhangs face down, so light the undersides too, or their colour reads as mud. */}
@@ -233,7 +233,7 @@ function Outline({ box }: { box: THREE.Box3 | null }) {
   if (!geometry) return null;
   return (
     <lineSegments geometry={geometry}>
-      <lineBasicMaterial color="#1c7ed6" />
+      <lineBasicMaterial color="#ff8a1f" />
     </lineSegments>
   );
 }
@@ -257,13 +257,13 @@ function Bed({ size }: { size: Vec3 }) {
     <group>
       <mesh position={[0, 0, -0.05]}>
         <planeGeometry args={[bx, by]} />
-        <meshBasicMaterial color="#e4e8ec" />
+        <meshBasicMaterial color="#241b31" />
       </mesh>
       <lineSegments geometry={grid}>
-        <lineBasicMaterial color="#c8cfd6" />
+        <lineBasicMaterial color="#3a2e4c" />
       </lineSegments>
       <lineSegments geometry={box}>
-        <lineBasicMaterial color="#9aa5b1" transparent opacity={0.45} />
+        <lineBasicMaterial color="#8e7cab" transparent opacity={0.5} />
       </lineSegments>
     </group>
   );
