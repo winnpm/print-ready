@@ -84,7 +84,7 @@ The whole app was built in Kiro, spec by spec. Everything is in `.kiro/`.
   - when `schemas.py` or `types.ts` is saved, ask the agent to bring the other side of the API contract in line
   - run the backend tests after each spec task
 - **MCP:** `.kiro/settings/mcp.json` registers the `printready` server. It runs in Docker with the project mounted
-  read-only. Its tools are `check_model`, `list_models`, `list_profiles` and `read_purpose`.
+  read-only. Its tools are `check_model`, `list_models` and `list_profiles`.
 - **Property-based tests:** 22 Hypothesis properties check rules that must always hold. Examples:
   - turning a mesh never changes its volume
   - a cut's two halves add up to the original
